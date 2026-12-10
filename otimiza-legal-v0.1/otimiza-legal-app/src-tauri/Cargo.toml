@@ -1,0 +1,16 @@
+[package]
+name = "otimiza-legal"
+description = "Otimiza Legal — otimizador leve para jogar no Windows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+otimiza-core = { path = "../crates/otimiza-core" }
