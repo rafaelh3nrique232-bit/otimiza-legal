@@ -1,0 +1,62 @@
+# Gera o instalador do Windows a cada push. Gratuito para repositórios públicos.
+# Ao criar uma tag (ex.: v0.1.0), publica também uma Release com o instalador e o SHA-256.
+name: Build Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Testes do núcleo
+        run: cargo test -p otimiza-core
+
+      - name: Clippy (sem avisos)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Instalar Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+
+      - name: Gerar instalador
+        run: cargo tauri build
+
+      - name: SHA-256 dos arquivos
+        shell: pwsh
+        run: |
+          $arquivos = @(Get-ChildItem target/release/bundle/nsis/*.exe) + @(Get-Item target/release/otimiza-legal.exe)
+          $arquivos | Get-FileHash -Algorithm SHA256 | ForEach-Object { "$($_.Hash.ToLower())  $(Split-Path $_.Path -Leaf)" } | Out-File -Encoding utf8 SHA256SUMS.txt
+          Get-Content SHA256SUMS.txt
+          Copy-Item target/release/otimiza-legal.exe otimiza-legal-portatil.exe
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: otimiza-legal-windows
+          path: |
+            target/release/bundle/nsis/*.exe
+            otimiza-legal-portatil.exe
+            SHA256SUMS.txt
+
+      - name: Publicar Release (só em tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            target/release/bundle/nsis/*.exe
+            otimiza-legal-portatil.exe
+            SHA256SUMS.txt
