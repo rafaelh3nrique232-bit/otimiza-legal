@@ -15,6 +15,10 @@ permissions:
 jobs:
   windows:
     runs-on: windows-latest
+    # O código está nesta pasta do repositório.
+    defaults:
+      run:
+        working-directory: otimiza-legal-v0.1/otimiza-legal-app
     steps:
       - uses: actions/checkout@v4
 
@@ -23,6 +27,8 @@ jobs:
           components: clippy
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: otimiza-legal-v0.1/otimiza-legal-app
 
       - name: Testes do núcleo
         run: cargo test -p otimiza-core
@@ -48,15 +54,15 @@ jobs:
         with:
           name: otimiza-legal-windows
           path: |
-            target/release/bundle/nsis/*.exe
-            otimiza-legal-portatil.exe
-            SHA256SUMS.txt
+            otimiza-legal-v0.1/otimiza-legal-app/target/release/bundle/nsis/*.exe
+            otimiza-legal-v0.1/otimiza-legal-app/otimiza-legal-portatil.exe
+            otimiza-legal-v0.1/otimiza-legal-app/SHA256SUMS.txt
 
       - name: Publicar Release (só em tags)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            target/release/bundle/nsis/*.exe
-            otimiza-legal-portatil.exe
-            SHA256SUMS.txt
+            otimiza-legal-v0.1/otimiza-legal-app/target/release/bundle/nsis/*.exe
+            otimiza-legal-v0.1/otimiza-legal-app/otimiza-legal-portatil.exe
+            otimiza-legal-v0.1/otimiza-legal-app/SHA256SUMS.txt
