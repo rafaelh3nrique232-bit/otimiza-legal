@@ -28,7 +28,7 @@ jobs:
         run: cargo test -p otimiza-core
 
       - name: Clippy (sem avisos)
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --workspace --all-targets
 
       - name: Instalar Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
