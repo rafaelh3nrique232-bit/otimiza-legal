@@ -417,8 +417,13 @@ pub struct AjustesJogos {
     por_jogo: BTreeMap<String, Vec<Mudanca>>,
 }
 
+/// Caminho normalizado para comparação: no Windows, `C:\\A/b` e `c:\\a\\B` são o mesmo arquivo.
+pub fn normalizar(caminho: &str) -> String {
+    caminho.replace('/', "\\").to_lowercase()
+}
+
 pub fn chave_jogo(exe: &Path) -> String {
-    exe.to_string_lossy().to_lowercase()
+    normalizar(&exe.to_string_lossy())
 }
 
 impl AjustesJogos {
@@ -448,7 +453,7 @@ impl AjustesJogos {
     pub fn tem_arquivo(&self, chave: &str, caminho: &str) -> bool {
         self.por_jogo
             .get(chave)
-            .map(|v| v.iter().any(|m| matches!(m, Mudanca::Arquivo { caminho: c, .. } if c == caminho)))
+            .map(|v| v.iter().any(|m| matches!(m, Mudanca::Arquivo { caminho: c, .. } if normalizar(c) == normalizar(caminho))))
             .unwrap_or(false)
     }
 
@@ -731,6 +736,14 @@ mod testes {
         // Chave nova entra dentro da seção certa, não em outra.
         let s = definir_ini("[SystemSettings]\nr.A=1\n\n[B]\nx=1\n", "SystemSettings", "r.Novo", "5");
         assert_eq!(s, "[SystemSettings]\nr.A=1\nr.Novo=5\n\n[B]\nx=1\n");
+    }
+
+    #[test]
+    fn caminho_com_barras_misturadas_e_o_mesmo_arquivo() {
+        assert_eq!(normalizar("C:\\Users\\A/Saved/Engine.ini"), normalizar("c:\\users\\a\\saved\\ENGINE.INI"));
+        let mut aj = AjustesJogos::em_memoria();
+        aj.registrar("x", Mudanca::Arquivo { caminho: "C:\\L\\Proj/Saved/Engine.ini".into(), anterior: None });
+        assert!(aj.tem_arquivo("x", "C:\\L\\Proj\\Saved\\Engine.ini"));
     }
 
     #[test]
