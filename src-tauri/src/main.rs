@@ -5,13 +5,14 @@ use otimiza_core::catalogo::{self, InfoOtimizacao, InfoRegra, Preset};
 use otimiza_core::config::Config;
 use otimiza_core::detector::{self, JogoDetectado};
 use otimiza_core::diario::Diario;
-use otimiza_core::medidor::{Medidor, Metricas, ProcInfo};
+use otimiza_core::jogo::{self as analise, AjustesJogos, Ambiente, AnaliseJogo};
+use otimiza_core::medidor::{self, Medidor, Metricas, ProcInfo};
 use otimiza_core::motor::{self, Contexto, ItemPrevia, ItemResultado, Mudanca, PLANO_ALTO_DESEMPENHO};
 use otimiza_core::sistema::{self, Sistema};
 use otimiza_core::vigia::{Evento, Vigia};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
@@ -35,6 +36,7 @@ struct Nucleo {
     hist_path: PathBuf,
     sis: Box<dyn Sistema>,
     diario: Diario,
+    ajustes: AjustesJogos,
     medidor: Medidor,
     vigia: Option<Vigia>,
     ativo: bool,
@@ -84,6 +86,7 @@ impl Nucleo {
             hist_path,
             sis: sistema::nativo(),
             diario: Diario::abrir(dir.join("diario.json")),
+            ajustes: AjustesJogos::abrir(dir.join("ajustes_jogos.json")),
             medidor: Medidor::novo(),
             vigia: None,
             ativo: false,
@@ -166,6 +169,7 @@ impl Nucleo {
         self.medidor.atualizar();
         let procs = self.medidor.processos();
         self.jogo = detector::detectar(&procs, &self.cfg.jogos);
+        self.aprender_caminho();
         let pid = self.jogo.as_ref().map(|j| j.pid);
         if self.ignorar_pid.is_some() && self.ignorar_pid != pid {
             self.ignorar_pid = None;
@@ -189,6 +193,47 @@ impl Nucleo {
             self.eventos.truncate(50);
         }
         novos
+    }
+
+    /// Guarda o caminho do .exe do jogo na primeira vez que ele abre (usado pela análise da pasta).
+    fn aprender_caminho(&mut self) {
+        let Some(j) = self.jogo.clone() else { return };
+        let Some(caminho) = j.caminho else { return };
+        let mut mudou = false;
+        for g in self.cfg.jogos.iter_mut() {
+            if g.exe.eq_ignore_ascii_case(&j.exe) && g.caminho != caminho {
+                g.caminho = caminho.clone();
+                mudou = true;
+            }
+        }
+        if mudou {
+            let _ = self.cfg.salvar(&self.cfg_path);
+        }
+    }
+
+    /// Informações do PC para a análise da pasta do jogo.
+    fn ambiente(&self) -> Ambiente {
+        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        let docs = std::env::var_os("USERPROFILE").map(|u| PathBuf::from(u).join("Documents").join("My Games"));
+        let caches = [
+            ("DirectX", "D3DSCache"),
+            ("NVIDIA DirectX", r"NVIDIA\DXCache"),
+            ("NVIDIA OpenGL/Vulkan", r"NVIDIA\GLCache"),
+            ("AMD DirectX", r"AMD\DxCache"),
+            ("AMD DXC", r"AMD\DxcCache"),
+            ("AMD Vulkan", r"AMD\VkCache"),
+            ("Intel", r"Intel\ShaderCache"),
+        ];
+        Ambiente {
+            discos: medidor::discos(),
+            gpu: analise::detectar_gpu(self.sis.as_ref()),
+            ram_total_mb: self.medidor.metricas().ram_total_mb,
+            bases_config: local.iter().cloned().chain(docs).collect(),
+            caches_shader: local
+                .map(|l| caches.iter().map(|(n, p)| (n.to_string(), p.split('\\').fold(l.clone(), |acc, c| acc.join(c)))).collect())
+                .unwrap_or_default(),
+            hags: analise::ler_hags(self.sis.as_ref()),
+        }
     }
 
     fn estado(&self) -> EstadoUi {
@@ -290,6 +335,79 @@ fn reabrir_como_admin(app: AppHandle, st: State<Compartilhado>) -> Result<(), St
     Ok(())
 }
 
+fn nome_do_jogo(n: &Nucleo, exe: &Path) -> String {
+    let arq = exe.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    n.cfg
+        .jogos
+        .iter()
+        .find(|g| g.exe.eq_ignore_ascii_case(&arq))
+        .map(|g| g.nome.clone())
+        .unwrap_or_else(|| exe.file_stem().map(|f| f.to_string_lossy().to_string()).unwrap_or_default())
+}
+
+#[tauri::command]
+async fn analisar_jogo(st: State<'_, Compartilhado>, exe: String) -> Result<AnaliseJogo, String> {
+    let exe = PathBuf::from(exe);
+    if !exe.is_file() {
+        return Err("arquivo do jogo não encontrado; escolha o .exe de novo".into());
+    }
+    // Pega o necessário com a trava e solta antes da parte pesada (ler pastas).
+    let (nome, amb, ajustes) = {
+        let n = trava(&st);
+        (nome_do_jogo(&n, &exe), n.ambiente(), n.ajustes.clone())
+    };
+    tauri::async_runtime::spawn_blocking(move || analise::analisar(&nome, &exe, &amb, &ajustes))
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn aplicar_streaming(st: State<'_, Compartilhado>, exe: String, pool_mb: u32) -> Result<AnaliseJogo, String> {
+    let exe_p = PathBuf::from(&exe);
+    {
+        let mut n = trava(&st);
+        let nome = nome_do_jogo(&n, &exe_p);
+        let amb = n.ambiente();
+        let a = analise::analisar(&nome, &exe_p, &amb, &n.ajustes);
+        let s = a.streaming.ok_or("este jogo não tem ajuste de streaming")?;
+        if let Some(motivo) = s.bloqueado {
+            return Err(motivo);
+        }
+        analise::aplicar_streaming(&exe_p, Path::new(&s.ini), pool_mb, &mut n.ajustes)?;
+        n.registrar(
+            &format!("Streaming de texturas ajustado — {nome}"),
+            vec![format!("r.Streaming.PoolSize={pool_mb} e r.Streaming.LimitPoolSizeToVRAM=1 em {}", s.ini), "conteúdo original guardado para desfazer".into()],
+        );
+    }
+    analisar_jogo(st, exe).await
+}
+
+#[tauri::command]
+async fn desfazer_ajustes_jogo(st: State<'_, Compartilhado>, exe: String) -> Result<AnaliseJogo, String> {
+    {
+        let mut n = trava(&st);
+        let exe_p = PathBuf::from(&exe);
+        let nome = nome_do_jogo(&n, &exe_p);
+        let chave = analise::chave_jogo(&exe_p);
+        let Nucleo { ajustes, sis, .. } = &mut *n;
+        let linhas = ajustes.desfazer(&chave, sis.as_mut());
+        n.registrar(&format!("Ajustes do jogo desfeitos — {nome}"), linhas);
+    }
+    analisar_jogo(st, exe).await
+}
+
+#[tauri::command]
+async fn escolher_exe(app: AppHandle) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    app.dialog()
+        .file()
+        .set_title("Escolha o executável do jogo")
+        .add_filter("Executável", &["exe"])
+        .blocking_pick_file()
+        .and_then(|f| f.into_path().ok())
+        .map(|p| p.to_string_lossy().to_string())
+}
+
 fn mostrar(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -300,6 +418,7 @@ fn mostrar(app: &AppHandle) {
 
 fn main() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             estado,
             salvar_config,
@@ -309,7 +428,11 @@ fn main() {
             sair_do_modo_jogo,
             processos,
             limpar_historico,
-            reabrir_como_admin
+            reabrir_como_admin,
+            analisar_jogo,
+            aplicar_streaming,
+            desfazer_ajustes_jogo,
+            escolher_exe
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir().unwrap_or_else(|_| std::env::temp_dir().join("OtimizaLegal"));

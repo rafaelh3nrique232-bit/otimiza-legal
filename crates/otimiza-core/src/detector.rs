@@ -36,12 +36,12 @@ mod testes {
     use super::*;
 
     fn p(pid: u32, nome: &str, cpu: f32) -> ProcInfo {
-        ProcInfo { pid, nome: nome.into(), exe: Some(format!("C:\\Jogos\\{nome}")), cpu_pct: cpu, ram_mb: 100 }
+        ProcInfo { pid, nome: nome.into(), exe: Some(format!("C:\\Jogos\\{nome}")), cpu_pct: cpu, ram_mb: 100, disco_mb_s: 0.0 }
     }
 
     #[test]
     fn acha_jogo_sem_diferenciar_maiusculas() {
-        let jogos = vec![Jogo { nome: "CS2".into(), exe: "cs2.exe".into(), perfil: String::new() }];
+        let jogos = vec![Jogo { nome: "CS2".into(), exe: "cs2.exe".into(), perfil: String::new(), caminho: String::new() }];
         let procs = vec![p(1, "chrome.exe", 5.0), p(2, "CS2.EXE", 30.0)];
         let j = detectar(&procs, &jogos).unwrap();
         assert_eq!(j.pid, 2);

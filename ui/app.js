@@ -64,6 +64,7 @@
       renderVigia();
       renderJogos();
       renderListas();
+      renderSeletorPasta();
     }
     if (!antes || antes.historico.length !== est.historico.length || antes.historico[0]?.quando !== est.historico[0]?.quando) renderHistorico();
   }
@@ -163,13 +164,15 @@
       ["ram_pct", "RAM em uso para alertar (%)", 50, 99],
       ["temperatura_c", "Temperatura para alertar (°C)", 60, 105],
       ["ram_livre_min_pct", "Esvaziar memória se RAM livre abaixo de (%)", 1, 50],
+      ["disco_mb_s", "Disco de outro programa para agir (MB/s)", 5, 1000],
+      ["disco_segundos", "…por quantos segundos seguidos", 2, 300],
     ];
     if (document.activeElement && document.activeElement.closest("#limites")) return; // não atrapalhar quem está digitando
     $("#limites").replaceChildren(...campos.map(([k, rot, min, max]) => {
       const i = el("input", { type: "number", min, max, value: L[k], id: "lim-" + k });
       i.addEventListener("change", () => {
         const v = Math.min(max, Math.max(min, Number(i.value) || min));
-        salvar((c) => (c.limites[k] = k === "cpu_app_segundos" ? Math.round(v) : v));
+        salvar((c) => (c.limites[k] = k.endsWith("_segundos") ? Math.round(v) : v));
       });
       return el("label", { for: "lim-" + k }, rot, i);
     }));
@@ -200,6 +203,91 @@
       el("summary", {}, el("time", {}, r.quando), r.titulo),
       el("ul", {}, ...(r.linhas.length ? r.linhas : ["sem alterações"]).map((l) => el("li", {}, l))))));
   }
+
+  // ---------- Pasta do jogo ----------
+  let exeEscolhido = null; // .exe escolhido na mão (fora da lista)
+  function renderSeletorPasta() {
+    const sel = $("#pastaJogo");
+    const atual = sel.value;
+    const jogos = [...E.cfg.jogos].sort((a, b) => (b.caminho ? 1 : 0) - (a.caminho ? 1 : 0));
+    const opts = jogos.map((g) => el("option", { value: g.caminho || "", disabled: !g.caminho },
+      g.caminho ? g.nome : `${g.nome} (abra o jogo uma vez com o app ligado)`));
+    if (exeEscolhido && !E.cfg.jogos.some((g) => g.caminho === exeEscolhido)) opts.unshift(el("option", { value: exeEscolhido }, exeEscolhido.split(/[\\/]/).pop()));
+    sel.replaceChildren(...opts);
+    const alvo = exeEscolhido || atual;
+    if (alvo && [...sel.options].some((o) => o.value === alvo && !o.disabled)) sel.value = alvo;
+    else { const prim = [...sel.options].find((o) => !o.disabled); if (prim) sel.value = prim.value; }
+    $("#analisar").disabled = !sel.value;
+  }
+
+  const rotSt = { ok: "OK", atencao: "Atenção", problema: "Problema", info: "Info" };
+  function renderAnalise(a) {
+    const n = (st) => a.verificacoes.filter((v) => v.status === st).length;
+    const partes = [];
+    if (n("problema")) partes.push(`${n("problema")} problema(s)`);
+    if (n("atencao")) partes.push(`${n("atencao")} ponto(s) de atenção`);
+    const resumo = partes.length ? partes.join(" e ") : "Nada preocupante encontrado.";
+    const ordem = { problema: 0, atencao: 1, ok: 2, info: 3 };
+    const verifs = [...a.verificacoes].sort((x, y) => ordem[x.status] - ordem[y.status]);
+    const filhos = [
+      el("div", { class: "cab-jogo" }, el("h2", {}, a.nome), el("span", {}, `${a.motor} · ${resumo}`), el("small", {}, a.pasta)),
+    ];
+    if (a.streaming) filhos.push(cardStreaming(a));
+    else if (a.ajustes_ativos) filhos.push(el("button", { class: "btn sec", onclick: () => desfazerJogo(a) }, "Desfazer ajustes deste jogo"));
+    filhos.push(el("div", { class: "verifs" }, ...verifs.map((v) => el("div", { class: "verif" },
+      el("span", { class: "selo-st " + v.status }, rotSt[v.status]),
+      el("div", {}, el("b", {}, v.titulo), el("p", {}, v.texto), v.dica ? el("p", { class: "dica" }, v.dica) : null)))));
+    $("#analise").replaceChildren(el("div", { style: "display:grid;gap:14px" }, ...filhos));
+  }
+
+  function cardStreaming(a) {
+    const s = a.streaming;
+    const atual = s.pool_atual_mb ? `${s.pool_atual_mb} MB` : "padrão do jogo";
+    const corpo = [
+      el("h2", {}, "Streaming de texturas (Unreal Engine)"),
+      el("p", { class: "nota" }, "Define quanta memória de vídeo o jogo reserva para texturas. Pouca memória faz as texturas chegarem atrasadas ou borradas; demais pode causar travadas. A sugestão é metade da sua VRAM."),
+      el("p", {}, `Valor atual: ${atual}` + (s.ajustado_pelo_app ? " · ajustado pelo Otimiza Legal" : "")),
+    ];
+    if (s.bloqueado) corpo.push(el("div", { class: "bloq" }, s.bloqueado));
+    else {
+      const inp = el("input", { type: "number", min: 512, max: 16384, step: 256, value: s.pool_atual_mb || s.pool_sugerido_mb || 2048, id: "poolMb" });
+      corpo.push(el("div", { class: "linha" },
+        el("label", { for: "poolMb" }, "Memória para texturas (MB)", inp),
+        el("button", { class: "btn", onclick: async () => {
+          const v = Math.round(Number(inp.value));
+          if (!(v >= 512 && v <= 16384)) return toast("Escolha um valor entre 512 e 16384 MB.");
+          renderAnalise(await chamar("aplicar_streaming", { exe: a.exe, poolMb: v }));
+          toast("Ajuste aplicado. Vale na próxima vez que o jogo abrir.");
+        } }, s.ajustado_pelo_app ? "Atualizar ajuste" : "Aplicar ajuste"),
+        s.pool_sugerido_mb ? el("button", { class: "btn sec", onclick: () => (inp.value = s.pool_sugerido_mb) }, `Usar sugestão (${s.pool_sugerido_mb} MB)`) : null));
+      corpo.push(el("p", { class: "nota" }, "Mexe só no arquivo de configuração do usuário, nunca na instalação. O conteúdo original fica guardado."));
+    }
+    if (a.ajustes_ativos) corpo.push(el("button", { class: "btn sec", onclick: () => desfazerJogo(a) }, "Desfazer e voltar ao original"));
+    if (s.ini) corpo.push(el("code", {}, s.ini));
+    return el("div", { class: "stream" }, ...corpo);
+  }
+
+  async function desfazerJogo(a) {
+    renderAnalise(await chamar("desfazer_ajustes_jogo", { exe: a.exe }));
+    toast("Ajustes do jogo desfeitos: tudo voltou ao original.");
+  }
+
+  async function analisar() {
+    const exe = $("#pastaJogo").value;
+    if (!exe) return;
+    $("#analise").replaceChildren(el("p", { class: "vazio" }, "Analisando a pasta do jogo…"));
+    try { renderAnalise(await chamar("analisar_jogo", { exe })); }
+    catch (e) { $("#analise").replaceChildren(el("p", { class: "vazio" }, String(e))); }
+  }
+  $("#analisar").addEventListener("click", analisar);
+  $("#pastaJogo").addEventListener("change", () => { $("#analisar").disabled = !$("#pastaJogo").value; });
+  $("#escolherExe").addEventListener("click", async () => {
+    const exe = await chamar("escolher_exe");
+    if (!exe) return;
+    exeEscolhido = exe;
+    renderSeletorPasta();
+    analisar();
+  });
 
   // ---------- Ações ----------
   async function salvar(mudar) {

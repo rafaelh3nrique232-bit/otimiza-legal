@@ -40,6 +40,8 @@ const IGNORAR: &[&str] = &["system idle process", "idle", "memory compression"];
 #[derive(Debug, Default)]
 pub struct Vigia {
     segundos_acima: HashMap<u32, u32>,
+    segundos_disco: HashMap<u32, u32>,
+    tratados_disco: HashSet<u32>,
     tratados: HashSet<u32>,
     ultimo: HashMap<String, u64>,
     relogio: u64,
@@ -119,6 +121,46 @@ impl Vigia {
                 }
             }
             self.segundos_acima.retain(|pid, _| vistos.contains(pid));
+        }
+
+        // --- Disco disputado (atrasa o carregamento de texturas) ---
+        let modo = cfg.modo("disco_disputado");
+        if modo != ModoRegra::Desligado {
+            let mut vistos = HashSet::new();
+            for p in procs {
+                if Some(p.pid) == pid_jogo || p.pid == meu_pid || p.pid == 0 || p.disco_mb_s <= lim.disco_mb_s {
+                    continue;
+                }
+                vistos.insert(p.pid);
+                let s = self.segundos_disco.entry(p.pid).or_insert(0);
+                *s += intervalo_s;
+                if *s < lim.disco_segundos || self.tratados_disco.contains(&p.pid) {
+                    continue;
+                }
+                self.tratados_disco.insert(p.pid);
+                let base = format!("{} está usando {:.0} MB/s do disco há {}s, disputando com o jogo", p.nome, p.disco_mb_s, lim.disco_segundos);
+                if cfg.protegido(&p.nome) {
+                    let extra = if p.nome.eq_ignore_ascii_case("msmpeng.exe") {
+                        " (é o antivírus verificando arquivos; costuma passar sozinho)"
+                    } else {
+                        " (programa protegido: o app não mexe nele)"
+                    };
+                    eventos.push(ev("disco_disputado", Nivel::Aviso, format!("{base}{extra}.")));
+                } else if modo == ModoRegra::Corrigir {
+                    let acao = Acao::Prioridade { pid: p.pid, processo: p.nome.clone(), nova: Prioridade::Ociosa };
+                    match motor::executar(&acao, sis) {
+                        Ok(Some(m)) => {
+                            diario.registrar(m);
+                            eventos.push(ev("disco_disputado", Nivel::Corrigido, format!("{base} — prioridade baixada até o fim da partida.")));
+                        }
+                        Ok(None) => eventos.push(ev("disco_disputado", Nivel::Aviso, format!("{base}. Já estava em prioridade baixa; considere fechar."))),
+                        Err(e) => eventos.push(ev("disco_disputado", Nivel::Aviso, format!("{base}; não foi possível mudar ({e})."))),
+                    }
+                } else {
+                    eventos.push(ev("disco_disputado", Nivel::Aviso, format!("{base}. Considere fechar.")));
+                }
+            }
+            self.segundos_disco.retain(|pid, _| vistos.contains(pid));
         }
 
         // --- RAM quase cheia ---

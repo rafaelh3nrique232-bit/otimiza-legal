@@ -23,6 +23,8 @@ const KEY_READ: u32 = 0x20019;
 const KEY_WRITE: u32 = 0x20006;
 const REG_SZ: u32 = 1;
 const REG_DWORD: u32 = 4;
+const REG_BINARY: u32 = 3;
+const REG_QWORD: u32 = 11;
 const REG_OPTION_NON_VOLATILE: u32 = 0;
 const ERROR_SUCCESS: i32 = 0;
 const ERROR_FILE_NOT_FOUND: i32 = 2;
@@ -344,8 +346,14 @@ impl Sistema for Windows {
         }
         match tipo {
             REG_DWORD => Ok(Some(ValorReg::Dword(u32::from_le_bytes([buf[0], buf[1], buf[2], buf[3]])))),
+            REG_QWORD if tam >= 8 => {
+                let mut a = [0u8; 8];
+                a.copy_from_slice(&buf[..8]);
+                Ok(Some(ValorReg::Qword(u64::from_le_bytes(a))))
+            }
+            REG_BINARY => Ok(Some(ValorReg::Binario(buf[..tam as usize].to_vec()))),
             REG_SZ => {
-                let u: Vec<u16> = buf[..tam as usize].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+                let u: Vec<u16> = (0..tam as usize / 2).map(|i| u16::from_le_bytes([buf[2 * i], buf[2 * i + 1]])).collect();
                 let t = String::from_utf16_lossy(&u).trim_end_matches('\0').to_string();
                 Ok(Some(ValorReg::Texto(t)))
             }
@@ -364,6 +372,11 @@ impl Sistema for Windows {
                 let b = v.to_le_bytes();
                 unsafe { RegSetValueExW(ch.0, n.as_ptr(), 0, REG_DWORD, b.as_ptr(), 4) }
             }
+            ValorReg::Qword(v) => {
+                let b = v.to_le_bytes();
+                unsafe { RegSetValueExW(ch.0, n.as_ptr(), 0, REG_QWORD, b.as_ptr(), 8) }
+            }
+            ValorReg::Binario(b) => unsafe { RegSetValueExW(ch.0, n.as_ptr(), 0, REG_BINARY, b.as_ptr(), b.len() as u32) },
             ValorReg::Texto(t) => {
                 let u = w(t);
                 unsafe { RegSetValueExW(ch.0, n.as_ptr(), 0, REG_SZ, u.as_ptr() as *const u8, (u.len() * 2) as u32) }

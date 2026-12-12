@@ -19,6 +19,7 @@
       <button role="tab" data-tela="otimizacoes" aria-selected="false">Otimizações</button>
       <button role="tab" data-tela="vigia" aria-selected="false">Vigia</button>
       <button role="tab" data-tela="jogos" aria-selected="false">Jogos</button>
+      <button role="tab" data-tela="pasta" aria-selected="false">Pasta do jogo</button>
       <button role="tab" data-tela="listas" aria-selected="false">Listas</button>
       <button role="tab" data-tela="historico" aria-selected="false">Histórico</button>
     </nav>
@@ -77,6 +78,17 @@
         <button class="btn">Adicionar</button>
       </form>
       <button class="link" data-abrir-procs="jogo">Escolher entre os programas abertos</button>
+    </section>
+
+    <!-- PASTA DO JOGO -->
+    <section class="tela" id="t-pasta">
+      <header class="topo"><h1>Pasta do jogo</h1><p>Analisa o disco, a placa de vídeo, o cache de shaders e a configuração do jogo para achar o que causa texturas atrasadas. Nada é alterado sem você clicar.</p></header>
+      <div class="barra escolha">
+        <select id="pastaJogo" aria-label="Jogo para analisar"></select>
+        <button class="btn" id="analisar">Analisar</button>
+        <button class="btn sec" id="escolherExe">Escolher outro .exe…</button>
+      </div>
+      <div id="analise"><p class="vazio">Escolha um jogo e clique em Analisar. Jogos da sua lista aparecem aqui depois de abertos uma vez com o app ligado, ou escolha o .exe na mão.</p></div>
     </section>
 
     <!-- LISTAS -->

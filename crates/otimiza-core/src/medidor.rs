@@ -1,7 +1,9 @@
 //! Leitura de CPU, RAM, processos e temperatura. Só lê, nunca altera nada.
 
 use serde::Serialize;
-use sysinfo::{Components, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System, UpdateKind};
+use crate::jogo::InfoDisco;
+use std::time::Instant;
+use sysinfo::{Components, DiskKind, Disks, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System, UpdateKind};
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ProcInfo {
@@ -11,6 +13,8 @@ pub struct ProcInfo {
     /// % da CPU total (0–100), já dividido pelo número de núcleos.
     pub cpu_pct: f32,
     pub ram_mb: u64,
+    /// Leitura + gravação em disco desde a última leitura, em MB/s.
+    pub disco_mb_s: f32,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -29,6 +33,8 @@ pub struct Medidor {
     comps: Components,
     nucleos: f32,
     contador: u64,
+    ultima: Instant,
+    intervalo_s: f32,
 }
 
 impl Default for Medidor {
@@ -42,7 +48,7 @@ impl Medidor {
         let mut sys = System::new_with_specifics(RefreshKind::nothing());
         sys.refresh_cpu_usage();
         let nucleos = sys.cpus().len().max(1) as f32;
-        Medidor { sys, comps: Components::new_with_refreshed_list(), nucleos, contador: 0 }
+        Medidor { sys, comps: Components::new_with_refreshed_list(), nucleos, contador: 0, ultima: Instant::now(), intervalo_s: 1.0 }
     }
 
     /// Atualiza as leituras. Barato: só CPU, memória e lista de processos.
@@ -52,8 +58,11 @@ impl Medidor {
         self.sys.refresh_processes_specifics(
             ProcessesToUpdate::All,
             true,
-            ProcessRefreshKind::nothing().with_cpu().with_memory().with_exe(UpdateKind::OnlyIfNotSet),
+            ProcessRefreshKind::nothing().with_cpu().with_memory().with_disk_usage().with_exe(UpdateKind::OnlyIfNotSet),
         );
+        let agora = Instant::now();
+        self.intervalo_s = agora.duration_since(self.ultima).as_secs_f32().max(0.1);
+        self.ultima = agora;
         // Sensores de temperatura são mais caros: a cada 5 leituras.
         if self.contador.is_multiple_of(5) {
             self.comps.refresh(true);
@@ -92,7 +101,28 @@ impl Medidor {
                 exe: p.exe().map(|e| e.to_string_lossy().to_string()),
                 cpu_pct: p.cpu_usage() / self.nucleos,
                 ram_mb: p.memory() / 1_048_576,
+                disco_mb_s: {
+                    let d = p.disk_usage();
+                    (d.read_bytes + d.written_bytes) as f32 / 1_048_576.0 / self.intervalo_s
+                },
             })
             .collect()
     }
+}
+
+/// Discos do PC, com tipo (SSD/HD) e espaço. Lido na hora, só quando a análise pede.
+pub fn discos() -> Vec<InfoDisco> {
+    Disks::new_with_refreshed_list()
+        .iter()
+        .map(|d| InfoDisco {
+            ponto: d.mount_point().to_string_lossy().to_string(),
+            ssd: match d.kind() {
+                DiskKind::SSD => Some(true),
+                DiskKind::HDD => Some(false),
+                _ => None,
+            },
+            livre_mb: d.available_space() / 1_048_576,
+            total_mb: d.total_space() / 1_048_576,
+        })
+        .collect()
 }

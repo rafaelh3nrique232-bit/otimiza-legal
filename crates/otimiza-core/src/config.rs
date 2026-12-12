@@ -24,6 +24,10 @@ pub struct Limites {
     pub temperatura_c: f32,
     /// A otimização "memória em espera" só age com RAM livre abaixo disso.
     pub ram_livre_min_pct: f32,
+    /// MB/s de disco que outro programa pode usar durante o jogo...
+    pub disco_mb_s: f32,
+    /// ...por quantos segundos seguidos antes do vigia agir.
+    pub disco_segundos: u32,
 }
 
 impl Default for Limites {
@@ -34,6 +38,8 @@ impl Default for Limites {
             ram_pct: 90.0,
             temperatura_c: 90.0,
             ram_livre_min_pct: 15.0,
+            disco_mb_s: 40.0,
+            disco_segundos: 10,
         }
     }
 }
@@ -46,6 +52,9 @@ pub struct Jogo {
     /// Perfil próprio deste jogo; vazio = usa o perfil geral.
     #[serde(default)]
     pub perfil: String,
+    /// Caminho completo do .exe (aprendido quando o jogo abre, ou escolhido pelo usuário).
+    #[serde(default)]
+    pub caminho: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -122,7 +131,7 @@ impl Default for Config {
 }
 
 fn jogo(nome: &str, exe: &str) -> Jogo {
-    Jogo { nome: nome.into(), exe: exe.into(), perfil: String::new() }
+    Jogo { nome: nome.into(), exe: exe.into(), perfil: String::new(), caminho: String::new() }
 }
 
 impl Config {
@@ -238,7 +247,7 @@ mod testes {
     #[test]
     fn perfil_por_jogo_tem_prioridade() {
         let c = Config::default();
-        let j = Jogo { nome: "X".into(), exe: "x.exe".into(), perfil: "leve".into() };
+        let j = Jogo { nome: "X".into(), exe: "x.exe".into(), perfil: "leve".into(), caminho: String::new() };
         assert_eq!(c.ligadas_para(Some(&j)), catalogo::preset("leve").unwrap().otimizacoes.to_vec());
     }
 }

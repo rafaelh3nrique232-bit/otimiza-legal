@@ -18,14 +18,34 @@ pub enum Raiz {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ValorReg {
     Dword(u32),
+    Qword(u64),
     Texto(String),
+    Binario(Vec<u8>),
+}
+
+impl ValorReg {
+    /// Valor numérico, venha ele como DWORD, QWORD ou binário de até 8 bytes.
+    pub fn como_numero(&self) -> Option<u64> {
+        match self {
+            ValorReg::Dword(v) => Some(*v as u64),
+            ValorReg::Qword(v) => Some(*v),
+            ValorReg::Binario(b) if !b.is_empty() && b.len() <= 8 => {
+                let mut a = [0u8; 8];
+                a[..b.len()].copy_from_slice(b);
+                Some(u64::from_le_bytes(a))
+            }
+            _ => None,
+        }
+    }
 }
 
 impl std::fmt::Display for ValorReg {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             ValorReg::Dword(v) => write!(f, "{v}"),
+            ValorReg::Qword(v) => write!(f, "{v}"),
             ValorReg::Texto(t) => write!(f, "\"{t}\""),
+            ValorReg::Binario(b) => write!(f, "{} bytes", b.len()),
         }
     }
 }

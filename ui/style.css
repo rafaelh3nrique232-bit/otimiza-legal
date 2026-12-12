@@ -116,4 +116,21 @@ dialog::backdrop{background:#02123a99}
 .proc small{color:var(--suave)}
 .toast{position:fixed;bottom:18px;right:18px;background:var(--tinta);color:var(--bg);padding:10px 16px;border-radius:10px;opacity:0;transform:translateY(8px);transition:.25s;pointer-events:none;max-width:420px}
 .toast.ver{opacity:1;transform:none}
+/* Pasta do jogo */
+.escolha select{flex:1 1 260px}
+.resumo{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.cab-jogo{background:var(--azul);color:#fff;border-radius:14px;padding:16px 18px;display:grid;gap:4px}
+.cab-jogo h2{margin:0;font-size:24px}.cab-jogo small{color:#c6d4f6;overflow-wrap:anywhere}
+.verifs{display:grid;gap:8px}
+.verif{display:grid;grid-template-columns:auto minmax(0,1fr);gap:12px;padding:12px 14px;border:1px solid var(--linha);border-radius:12px;align-items:start}
+.verif b{display:block}.verif p{margin:2px 0 0}.verif .dica{color:var(--suave);font-size:14px;margin-top:4px}
+.selo-st{font-size:12px;font-weight:700;border-radius:6px;padding:3px 8px;white-space:nowrap;margin-top:1px}
+.selo-st.ok{background:#e3f6ee;color:#0d7a48}.selo-st.atencao{background:#fff1e0;color:#9a4b00}
+.selo-st.problema{background:#fde8e8;color:#b42318}.selo-st.info{background:var(--card);color:var(--azul)}
+.stream{border:2px solid var(--azul);border-radius:14px;padding:16px;display:grid;gap:10px}
+.stream h2{margin:0}.stream .linha{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+.stream label{display:grid;gap:4px;font-size:14px}.stream input{width:140px}
+.stream .btn.sec{justify-self:start}
+.stream code{font-size:12px;color:var(--suave);overflow-wrap:anywhere}
+.bloq{background:#fff1e0;color:#9a4b00;border-radius:10px;padding:10px 12px;font-size:14px}
 @media (max-width:900px){.medidores{grid-template-columns:repeat(2,minmax(0,1fr))}.duas{grid-template-columns:1fr}}

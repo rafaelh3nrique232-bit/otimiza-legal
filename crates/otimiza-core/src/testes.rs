@@ -24,7 +24,7 @@ fn sistema_base() -> Simulado {
 }
 
 fn procs() -> Vec<ProcInfo> {
-    let p = |pid, nome: &str, cpu| ProcInfo { pid, nome: nome.into(), exe: Some(format!("C:\\X\\{nome}")), cpu_pct: cpu, ram_mb: 500 };
+    let p = |pid, nome: &str, cpu| ProcInfo { pid, nome: nome.into(), exe: Some(format!("C:\\X\\{nome}")), cpu_pct: cpu, ram_mb: 500, disco_mb_s: 0.0 };
     vec![p(10, "cs2.exe", 40.0), p(20, "chrome.exe", 3.0), p(30, "OneDrive.exe", 1.0), p(40, "vgc.exe", 1.0), p(50, "Discord.exe", 2.0)]
 }
 
@@ -222,4 +222,44 @@ fn vigia_reaplica_plano_trocado() {
     let ev = v.avaliar(2, &Metricas::default(), &[], None, &cfg, &mut s, &mut d);
     assert_eq!(s.plano, PLANO_ALTO_DESEMPENHO);
     assert_eq!(ev[0].nivel, Nivel::Corrigido);
+}
+
+#[test]
+fn vigia_disco_disputado_baixa_prioridade_e_respeita_protegidos() {
+    let mut s = sistema_base();
+    let cfg = Config::default();
+    let mut ps = procs();
+    ps[2].disco_mb_s = 120.0; // OneDrive sincronizando
+    ps[0].disco_mb_s = 300.0; // o jogo carregando texturas: liberado
+    ps.push(ProcInfo { pid: 60, nome: "MsMpEng.exe".into(), exe: None, cpu_pct: 1.0, ram_mb: 200, disco_mb_s: 90.0 });
+    let j = jogo();
+    let mut v = Vigia::novo(None);
+    let mut d = Diario::em_memoria();
+    let mut ev = Vec::new();
+    for _ in 0..6 {
+        ev.extend(v.avaliar(2, &Metricas::default(), &ps, Some(&j), &cfg, &mut s, &mut d));
+    }
+    let disco: Vec<_> = ev.iter().filter(|e| e.regra == "disco_disputado").collect();
+    assert_eq!(disco.len(), 2, "{disco:?}");
+    assert_eq!(s.prioridade(30).unwrap(), Prioridade::Ociosa);
+    assert!(!s.prioridades.contains_key(&60), "mexeu no antivírus");
+    assert!(!s.prioridades.contains_key(&10), "mexeu no jogo");
+    assert!(disco.iter().any(|e| e.mensagem.contains("antivírus")));
+    // Ao sair, a prioridade do OneDrive volta.
+    d.reverter_tudo(&mut s);
+    assert_eq!(s.prioridade(30).unwrap(), Prioridade::Normal);
+}
+
+#[test]
+fn pausar_indexacao_para_e_religa_o_wsearch() {
+    let mut s = sistema_base();
+    s.servicos.insert("WSearch".into(), true);
+    let cfg = Config::default();
+    let ps = procs();
+    let ctx = Contexto { jogo: None, processos: &ps, cfg: &cfg, ram_livre_pct: 50.0 };
+    let mut d = Diario::em_memoria();
+    motor::aplicar(&["pausar_indexacao"], &mut s, &ctx, &mut d);
+    assert!(!s.servicos["WSearch"]);
+    d.reverter_tudo(&mut s);
+    assert!(s.servicos["WSearch"]);
 }

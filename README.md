@@ -6,12 +6,45 @@ o jogo fecha, **tudo volta exatamente como estava**.
 
 Feito em **Rust + Tauri 2**, com interface em HTML/CSS/JS puro. Código aberto (MIT), custo zero.
 
-> **Versão 0.1 — primeira versão.** O núcleo tem 17 testes automáticos e o app completo
-> já rodou em modo simulação. **Ainda não foi testado num Windows de verdade**: o primeiro
-> build para Windows acontece no GitHub Actions (veja abaixo). Teste primeiro numa máquina
-> sua, com um ponto de restauração criado.
+> **Versão 0.2.** O núcleo tem 27 testes automáticos e o app completo rodou em modo
+> simulação. O build para Windows acontece no GitHub Actions (veja abaixo). Teste numa
+> máquina sua, com um ponto de restauração criado.
 
-## O que a v0.1 faz
+## Novo na v0.2: pasta do jogo e texturas atrasadas
+
+A aba **Pasta do jogo** analisa o que costuma causar texturas atrasadas e diz o que fazer:
+
+| Verificação | O que olha |
+|---|---|
+| Disco do jogo | SSD ou HD (HD é a causa número 1 de texturas atrasadas) |
+| Espaço livre | Menos de 15% livre deixa streaming e cache mais lentos |
+| Memória de vídeo | Placa e VRAM (4 GB ou menos: texturas no Médio) |
+| Memória RAM | Menos de 16 GB = mais leitura de disco durante o jogo |
+| Anti-cheat | Easy Anti-Cheat, BattlEye, Vanguard, Ricochet, ACE, FACEIT… |
+| Motor do jogo | Unreal, Unity ou Source 2 |
+| Cache de shaders | Tamanho dos caches DirectX, NVIDIA, AMD e Intel |
+| Pré-cache da Steam | Se a Steam baixou shaders prontos para o jogo |
+| Agendamento de GPU | Se o HAGS está ligado (só informa e explica como testar) |
+
+**Ajuste de streaming de texturas (jogos Unreal sem anti-cheat):** define
+`r.Streaming.PoolSize` (sugestão: metade da VRAM, editável) e
+`r.Streaming.LimitPoolSizeToVRAM=1` no `Engine.ini` **do usuário**. O conteúdo original
+fica guardado em `ajustes_jogos.json` e o botão **Desfazer** devolve o arquivo exatamente
+como era. Esse ajuste é permanente: não é desfeito ao sair do modo jogo.
+
+**O que o app não faz, de propósito:** mexer em arquivos dentro da pasta de instalação,
+mexer em qualquer arquivo de jogos com anti-cheat (risco de banimento) e adicionar
+exclusões no antivírus (é o que vírus fazem, e o app passaria a ser marcado).
+
+**Também novo:**
+- Otimização **Indexação do Windows**: pausa o Windows Search durante a partida para ele
+  não disputar o disco com o jogo. Precisa de administrador.
+- Regra do vigia **Disco disputado**: se outro programa usa muito o disco por vários
+  segundos, baixa a prioridade dele. Se for o antivírus, só avisa.
+- O app **aprende o caminho do jogo** na primeira vez que ele abre. Também dá para escolher
+  o `.exe` na mão.
+
+## Otimizações do Windows
 
 | Otimização | O que muda | Precisa de admin |
 |---|---|---|
@@ -19,6 +52,7 @@ Feito em **Rust + Tauri 2**, com interface em HTML/CSS/JS puro. Código aberto (
 | Prioridade do jogo | Prioridade Alta via opção nativa do Windows (IFEO), sem abrir o processo do jogo | sim |
 | Apps em segundo plano | Baixa a prioridade dos apps da sua lista (não fecha nada) | não |
 | Windows Update e entrega | Pausa `wuauserv`, `UsoSvc` e `DoSvc` | sim |
+| Indexação do Windows | Pausa o Windows Search (`WSearch`) | sim |
 | Memória em espera | Esvazia uma vez, só se a RAM livre estiver abaixo do limite | sim |
 | Notificações | Silencia os toasts do Windows | não |
 | GPU dedicada | Marca o jogo para a placa de alto desempenho (notebooks) | não |
@@ -32,6 +66,7 @@ item, vira **Personalizado**. Cada jogo pode ter um perfil próprio.
 *Só avisar* ou *Desligado*. Os limites são editáveis.
 - App pesando em segundo plano → baixa a prioridade dele
 - RAM quase cheia → esvazia a memória em espera e mostra quem ocupa mais
+- Disco disputado por outro programa → baixa a prioridade dele (se for o antivírus, só avisa)
 - Plano de energia trocado por outro programa → reaplica
 - Notebook na bateria → avisa
 - Superaquecimento → avisa (quando o Windows expõe os sensores)
@@ -57,7 +92,7 @@ são editáveis e as configurações ficam num arquivo de texto (`config.toml`).
 2. O workflow `.github/workflows/build.yml` roda sozinho: testes → clippy → instalador.
 3. Baixe o resultado em **Actions → último build → Artifacts**. Vêm o instalador NSIS,
    um `.exe` portátil e o `SHA256SUMS.txt`.
-4. Para publicar uma versão: `git tag v0.1.0 && git push --tags`. Isso cria uma Release com os arquivos.
+4. Para publicar uma versão: `git tag v0.2.0 && git push --tags`. Isso cria uma Release com os arquivos.
 
 Sem assinatura, o Windows mostra o aviso do SmartScreen ("Mais informações → Executar assim
 mesmo"). Depois da primeira Release, dá para pedir a assinatura gratuita da
@@ -93,6 +128,7 @@ crates/otimiza-core/      núcleo, sem interface
   vigia.rs                regras do vigia durante a partida
   medidor.rs              CPU, RAM, processos, temperatura (só leitura)
   detector.rs             reconhece o jogo pelo nome do .exe
+  jogo.rs                 análise da pasta do jogo e ajuste de streaming (v0.2)
   sistema/windows.rs      chamadas ao Windows (registro, prioridade, energia, serviços)
   sistema/simulado.rs     sistema de mentira para testes e para rodar fora do Windows
   testes.rs               testes de ponta a ponta
@@ -102,11 +138,11 @@ ui/                       interface (HTML, CSS e JS puros) + demonstração (moc
 
 ## Próximos passos (roteiro)
 
-- **v0.2** — serviço separado para as ações de administrador (sem precisar reabrir o app),
+- **v0.3** — serviço separado para as ações de administrador (sem precisar reabrir o app),
   início junto com o Windows, uma instância só.
-- **v0.3** — FPS e tempo de frame via ETW (método do PresentMon), regras de *stutter* e *ping*,
+- **v0.4** — FPS e tempo de frame via ETW (método do PresentMon), regras de *stutter* e *ping*,
   e relatório de antes e depois da partida.
-- **v0.4** — beta aberto, assinatura gratuita, VirusTotal no build e publicação no winget.
+- **v0.5** — beta aberto, assinatura gratuita, VirusTotal no build e publicação no winget.
 
 ## Licença
 

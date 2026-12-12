@@ -11,6 +11,7 @@ pub mod catalogo;
 pub mod config;
 pub mod detector;
 pub mod diario;
+pub mod jogo;
 pub mod medidor;
 pub mod motor;
 pub mod sistema;

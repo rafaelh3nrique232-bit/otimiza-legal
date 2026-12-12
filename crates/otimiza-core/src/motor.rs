@@ -41,6 +41,8 @@ pub enum Mudanca {
     Plano { anterior: String },
     Prioridade { pid: u32, processo: String, anterior: Prioridade },
     Servico { nome: String },
+    /// Arquivo de configuração de um jogo. `anterior` = conteúdo original (None = não existia).
+    Arquivo { caminho: String, anterior: Option<String> },
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -110,6 +112,7 @@ pub fn planejar(id: &str, sis: &dyn Sistema, ctx: &Contexto) -> Result<Vec<Acao>
                 .collect()
         }
         "pausar_atualizacoes" => SERVICOS_ATUALIZACAO.iter().map(|s| Acao::PararServico { nome: s.to_string() }).collect(),
+        "pausar_indexacao" => vec![Acao::PararServico { nome: "WSearch".into() }],
         "memoria_espera" => {
             if ctx.ram_livre_pct < ctx.cfg.limites.ram_livre_min_pct {
                 vec![Acao::LimparMemoria]
@@ -201,6 +204,12 @@ pub fn reverter(m: &Mudanca, sis: &mut dyn Sistema) -> Result<(), String> {
         Mudanca::Plano { anterior } => sis.definir_plano(anterior),
         Mudanca::Prioridade { pid, anterior, .. } => sis.definir_prioridade(*pid, *anterior),
         Mudanca::Servico { nome } => sis.iniciar_servico(nome),
+        Mudanca::Arquivo { caminho, anterior: Some(txt) } => std::fs::write(caminho, txt).map_err(|e| format!("{caminho}: {e}")),
+        Mudanca::Arquivo { caminho, anterior: None } => match std::fs::remove_file(caminho) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("{caminho}: {e}")),
+        },
     }
 }
 
@@ -213,6 +222,10 @@ pub fn descrever_mudanca(m: &Mudanca) -> String {
         Mudanca::Plano { anterior } => format!("plano de energia voltou para {}", nome_plano(anterior)),
         Mudanca::Prioridade { processo, anterior, .. } => format!("{processo} voltou para prioridade {}", anterior.nome()),
         Mudanca::Servico { nome } => format!("serviço {nome} ligado de novo"),
+        Mudanca::Arquivo { caminho, anterior } => {
+            let arq = caminho.rsplit(['\\', '/']).next().unwrap_or(caminho);
+            if anterior.is_some() { format!("{arq} voltou ao conteúdo original") } else { format!("{arq} criado pelo app foi removido") }
+        }
     }
 }
 
