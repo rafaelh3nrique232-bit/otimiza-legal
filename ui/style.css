@@ -133,4 +133,30 @@ dialog::backdrop{background:#02123a99}
 .stream .btn.sec{justify-self:start}
 .stream code{font-size:12px;color:var(--suave);overflow-wrap:anywhere}
 .bloq{background:#fff1e0;color:#9a4b00;border-radius:10px;padding:10px 12px;font-size:14px}
+/* FPS e relatórios */
+.fps-linha{margin:-6px 0 0;color:var(--suave);font-size:14px}
+.passos{margin:0;padding-left:20px;display:grid;gap:4px;color:var(--suave)}
+.passos b{color:var(--tinta)}
+.comparar label{display:grid;gap:4px;font-size:14px;flex:1 1 220px}
+.scroll{overflow-x:auto}
+.tab-sess{width:100%;border-collapse:collapse;font-size:14px}
+.tab-sess th{text-align:left;font-weight:600;color:var(--suave);padding:6px 8px;border-bottom:1px solid var(--linha)}
+.tab-sess td{padding:8px;border-bottom:1px solid var(--linha);white-space:nowrap}
+.tab-sess .num{text-align:right;font-variant-numeric:tabular-nums}
+.tab-sess tr.sel td{background:var(--card)}
+.tipo{font-size:12px;font-weight:700;border-radius:6px;padding:2px 8px}
+.tipo.otimizada{background:var(--azul);color:#fff}.tipo.referencia{background:var(--linha);color:var(--tinta)}
+.mini{all:unset;cursor:pointer;color:var(--azul);font-weight:600;padding:4px 6px;border-radius:6px}
+.mini:hover{background:var(--card)}.mini:focus-visible{outline:2px solid var(--ciano)}
+.veredito{font:700 20px var(--titulo);margin:12px 0 8px}
+.veredito.bom{color:#0d7a48}.veredito.ruim{color:#b42318}
+.tab-comp{width:100%;border-collapse:collapse;font-size:15px}
+.tab-comp td,.tab-comp th{padding:8px;border-bottom:1px solid var(--linha);text-align:right;font-variant-numeric:tabular-nums}
+.tab-comp td:first-child,.tab-comp th:first-child{text-align:left}
+.tab-comp .mais{color:#0d7a48;font-weight:700}.tab-comp .menos{color:#b42318;font-weight:700}
+.aviso-comp{background:#fff1e0;color:#9a4b00;border-radius:10px;padding:8px 12px;font-size:14px;margin-top:8px}
+.grafico{position:relative;height:220px;margin-top:8px}.grafico svg{position:absolute;inset:0;width:100%;height:100%}
+.legenda{display:flex;gap:16px;font-size:13px;color:var(--suave);flex-wrap:wrap}
+.legenda i{display:inline-block;width:14px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}
+pre.log{margin:0;max-height:55vh;overflow:auto;font-size:12px;line-height:1.5;background:var(--card);padding:10px;border-radius:8px;white-space:pre-wrap;word-break:break-word}
 @media (max-width:900px){.medidores{grid-template-columns:repeat(2,minmax(0,1fr))}.duas{grid-template-columns:1fr}}

@@ -73,6 +73,8 @@ pub struct Config {
     pub apps_segundo_plano: Vec<String>,
     /// Processos que nunca são tocados, por nenhum módulo nem pelo vigia.
     pub protegidos: Vec<String>,
+    /// Apps que podem ser congelados durante o jogo (modo Turbo). Começa vazio: o usuário escolhe.
+    pub apps_congelar: Vec<String>,
 }
 
 fn s(v: &[&str]) -> Vec<String> {
@@ -124,6 +126,7 @@ impl Default for Config {
                 "EpicGamesLauncher.exe", "EADesktop.exe", "Battle.net.exe",
             ]),
             protegidos: s(&["Discord.exe", "obs64.exe", "Spotify.exe", "steam.exe", "steamwebhelper.exe"]),
+            apps_congelar: Vec::new(),
         };
         c.aplicar_preset("equilibrado");
         c

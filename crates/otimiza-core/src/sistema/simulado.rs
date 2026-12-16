@@ -15,6 +15,10 @@ pub struct Simulado {
     pub limpezas_memoria: u32,
     /// Pids que recusam acesso (como um jogo protegido por anti-cheat).
     pub negados: BTreeSet<u32>,
+    pub planos_criados: Vec<String>,
+    pub suspensos: BTreeSet<u32>,
+    /// Simula PC onde o Windows não deixa criar o plano Desempenho Máximo.
+    pub sem_plano_maximo: bool,
 }
 
 impl Simulado {
@@ -32,6 +36,9 @@ impl Simulado {
             tomada: Some(true),
             limpezas_memoria: 0,
             negados: BTreeSet::new(),
+            planos_criados: Vec::new(),
+            suspensos: BTreeSet::new(),
+            sem_plano_maximo: false,
         }
     }
 
@@ -91,6 +98,34 @@ impl Sistema for Simulado {
     }
     fn definir_plano(&mut self, guid: &str) -> Res<()> {
         self.plano = guid.to_string();
+        Ok(())
+    }
+
+    fn duplicar_plano(&mut self, _base: &str) -> Res<String> {
+        if self.sem_plano_maximo {
+            return Err("este PC não permite criar o plano".into());
+        }
+        let guid = format!("00000000-0000-0000-0000-{:012}", self.planos_criados.len() + 1);
+        self.planos_criados.push(guid.clone());
+        Ok(guid)
+    }
+    fn apagar_plano(&mut self, guid: &str) -> Res<()> {
+        if self.plano == guid {
+            return Err("não dá para apagar o plano ativo".into());
+        }
+        self.planos_criados.retain(|g| g != guid);
+        Ok(())
+    }
+
+    fn suspender(&mut self, pid: u32) -> Res<()> {
+        if self.negados.contains(&pid) {
+            return Err("acesso negado".into());
+        }
+        self.suspensos.insert(pid);
+        Ok(())
+    }
+    fn retomar(&mut self, pid: u32) -> Res<()> {
+        self.suspensos.remove(&pid);
         Ok(())
     }
 

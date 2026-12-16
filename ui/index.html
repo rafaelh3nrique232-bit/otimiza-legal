@@ -21,6 +21,7 @@
       <button role="tab" data-tela="jogos" aria-selected="false">Jogos</button>
       <button role="tab" data-tela="pasta" aria-selected="false">Pasta do jogo</button>
       <button role="tab" data-tela="listas" aria-selected="false">Listas</button>
+      <button role="tab" data-tela="relatorios" aria-selected="false">Relatórios</button>
       <button role="tab" data-tela="historico" aria-selected="false">Histórico</button>
     </nav>
     <div class="side-pe" id="sidePe"></div>
@@ -38,10 +39,12 @@
         <div class="campo-acoes">
           <button class="go" id="go">Entrar em campo</button>
           <button class="link" id="verPrevia">Ver o que vai mudar</button>
+          <button class="link" id="medirRef">Medir sem otimizar (referência)</button>
         </div>
       </div>
       <label class="auto"><input type="checkbox" class="sw" id="auto"><span><b>Automático</b> — liga quando um jogo da lista abre e desfaz tudo quando ele fecha</span></label>
       <div class="medidores" id="medidores"></div>
+      <p class="fps-linha" id="fpsLinha"></p>
       <div class="duas">
         <div class="card"><h2>O que foi aplicado</h2><ul class="lista" id="resultados"></ul></div>
         <div class="card"><h2>Vigia</h2><div id="feed" class="feed" aria-live="polite"></div></div>
@@ -99,12 +102,43 @@
           <div class="tags" id="listaApps"></div>
           <form class="add" data-lista="apps_segundo_plano"><input placeholder="app.exe" required><button class="btn">Adicionar</button></form>
           <button class="link" data-abrir-procs="apps_segundo_plano">Escolher entre os abertos</button></div>
+        <div class="card"><h2>Congelar durante o jogo</h2><p class="nota">Usada pela otimização "Congelar apps escolhidos" (modo Turbo). Esses apps param totalmente até a partida acabar: coloque só o que você não vai usar enquanto joga.</p>
+          <div class="tags" id="listaCongelar"></div>
+          <form class="add" data-lista="apps_congelar"><input placeholder="app.exe" required><button class="btn">Adicionar</button></form>
+          <button class="link" data-abrir-procs="apps_congelar">Escolher entre os abertos</button></div>
         <div class="card"><h2>Protegidos</h2><p class="nota">Nunca são tocados por nenhuma otimização nem pelo vigia.</p>
           <div class="tags" id="listaProt"></div>
           <form class="add" data-lista="protegidos"><input placeholder="app.exe" required><button class="btn">Adicionar</button></form>
           <button class="link" data-abrir-procs="protegidos">Escolher entre os abertos</button>
           <p class="nota">Sempre protegidos, mesmo fora da lista: anti-cheats (Vanguard, Easy Anti-Cheat, BattlEye, FACEIT), antivírus, processos do Windows e o próprio Otimiza Legal.</p></div>
       </div>
+    </section>
+
+    <!-- RELATÓRIOS -->
+    <section class="tela" id="t-relatorios">
+      <header class="topo"><h1>Relatórios</h1><p>Cada partida fica gravada com FPS, 1% low, travadas, CPU e RAM. Compare uma partida sem otimizar com uma otimizada para saber, em números, se está funcionando.</p></header>
+      <ol class="passos">
+        <li><b>Partida de referência:</b> abra o jogo, clique em <i>Medir sem otimizar</i> no Painel e jogue 5 minutos.</li>
+        <li><b>Partida otimizada:</b> mesmo jogo, mesmo mapa e mesma configuração gráfica, clique em <i>Entrar em campo</i> e jogue mais 5 minutos.</li>
+        <li><b>Compare</b> as duas aqui embaixo.</li>
+      </ol>
+      <div class="card comparar">
+        <h2>Comparar</h2>
+        <div class="barra">
+          <label>Referência (sem otimizar)<select id="selRef"></select></label>
+          <label>Otimizada<select id="selOtim"></select></label>
+          <button class="btn" id="comparar">Comparar</button>
+        </div>
+        <div id="resultadoComp"></div>
+      </div>
+      <div class="card"><h2>Partidas gravadas</h2><div class="scroll"><table class="tab-sess"><thead><tr><th>Data</th><th>Jogo</th><th>Tipo</th><th class="num">Duração</th><th class="num">FPS</th><th class="num">1% low</th><th class="num">Travadas/min</th><th></th></tr></thead><tbody id="sessoes"></tbody></table></div></div>
+      <div id="detalheSessao"></div>
+      <div class="barra">
+        <button class="btn sec" id="verLog">Ver log</button>
+        <button class="btn sec" id="abrirLogs">Abrir pasta de logs</button>
+        <button class="btn sec" id="copiarRel">Copiar relatório</button>
+      </div>
+      <p class="nota" id="pastaLogs"></p>
     </section>
 
     <!-- HISTÓRICO -->

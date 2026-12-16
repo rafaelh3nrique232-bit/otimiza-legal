@@ -263,3 +263,67 @@ fn pausar_indexacao_para_e_religa_o_wsearch() {
     d.reverter_tudo(&mut s);
     assert!(s.servicos["WSearch"]);
 }
+
+#[test]
+fn turbo_aplica_tudo_e_reverte_ao_original() {
+    let mut s = sistema_base();
+    s.servicos.insert("SysMain".into(), true);
+    s.servicos.insert("DiagTrack".into(), true);
+    s.servicos.insert("BITS".into(), false);
+    s.registro.insert(
+        (Raiz::Usuario, r"software\microsoft\directx\usergpupreferences".into(), "directxuserglobalsettings".into()),
+        ValorReg::Texto("VRROptimizeEnable=0;".into()),
+    );
+    let original = s.clone();
+    let mut cfg = Config::default();
+    cfg.aplicar_preset("turbo");
+    cfg.apps_congelar = vec!["chrome.exe".into(), "vgc.exe".into(), "cs2.exe".into()];
+    let (ps, j) = (procs(), jogo());
+    let ctx = Contexto { jogo: Some(&j), processos: &ps, cfg: &cfg, ram_livre_pct: 10.0 };
+    let mut d = Diario::em_memoria();
+    let r = motor::aplicar(&cfg.ligadas_para(None), &mut s, &ctx, &mut d);
+    assert!(r.iter().all(|i| !matches!(i.status, Status::Erro)), "{r:?}");
+    // Desempenho Máximo substitui o Alto desempenho.
+    assert!(!r.iter().any(|i| i.id == "plano_energia"));
+    assert_eq!(s.planos_criados.len(), 1);
+    assert_eq!(s.plano, s.planos_criados[0]);
+    // Congela só o chrome: nunca o anti-cheat nem o jogo.
+    assert_eq!(s.suspensos.iter().copied().collect::<Vec<_>>(), vec![20]);
+    assert!(!s.servicos["SysMain"] && !s.servicos["DiagTrack"]);
+    assert_eq!(
+        s.ler_registro(Raiz::Usuario, r"Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings").unwrap(),
+        Some(ValorReg::Texto("VRROptimizeEnable=0;SwapEffectUpgradeEnable=1;".into()))
+    );
+
+    d.reverter_tudo(&mut s);
+    assert_eq!(d.pendentes(), 0);
+    assert!(s.planos_criados.is_empty(), "plano temporário não foi apagado");
+    assert!(s.suspensos.is_empty(), "app ficou congelado");
+    assert_eq!(s.registro, original.registro);
+    assert_eq!(s.plano, original.plano);
+    assert_eq!(s.servicos, original.servicos);
+}
+
+#[test]
+fn plano_maximo_bloqueado_usa_alto_desempenho() {
+    let mut s = sistema_base();
+    s.sem_plano_maximo = true;
+    let original = s.plano.clone();
+    let cfg = Config::default();
+    let ps = procs();
+    let ctx = Contexto { jogo: None, processos: &ps, cfg: &cfg, ram_livre_pct: 50.0 };
+    let mut d = Diario::em_memoria();
+    motor::aplicar(&["plano_maximo"], &mut s, &ctx, &mut d);
+    assert_eq!(s.plano, PLANO_ALTO_DESEMPENHO);
+    d.reverter_tudo(&mut s);
+    assert_eq!(s.plano, original);
+}
+
+#[test]
+fn opcao_dx_preserva_as_outras() {
+    assert_eq!(motor::definir_opcao_dx("", "SwapEffectUpgradeEnable", "1"), "SwapEffectUpgradeEnable=1;");
+    assert_eq!(
+        motor::definir_opcao_dx("SwapEffectUpgradeEnable=0;AutoHDREnable=1;", "SwapEffectUpgradeEnable", "1"),
+        "SwapEffectUpgradeEnable=1;AutoHDREnable=1;"
+    );
+}

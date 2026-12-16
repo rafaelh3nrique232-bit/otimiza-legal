@@ -32,6 +32,7 @@ const ERROR_NO_MORE_ITEMS: i32 = 259;
 const ERROR_NOT_ALL_ASSIGNED: u32 = 1300;
 
 const PROCESS_SET_INFORMATION: u32 = 0x0200;
+const PROCESS_SUSPEND_RESUME: u32 = 0x0800;
 const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
 const IDLE_PRIORITY_CLASS: u32 = 0x40;
 const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x4000;
@@ -153,6 +154,8 @@ extern "system" {
 
 #[link(name = "ntdll")]
 extern "system" {
+    fn NtSuspendProcess(ProcessHandle: HANDLE) -> i32;
+    fn NtResumeProcess(ProcessHandle: HANDLE) -> i32;
     fn NtSetSystemInformation(SystemInformationClass: i32, SystemInformation: *mut c_void, SystemInformationLength: u32) -> i32;
 }
 
@@ -436,6 +439,45 @@ impl Sistema for Windows {
 
     fn definir_plano(&mut self, guid: &str) -> Res<()> {
         rodar(&caminho_sistema("powercfg.exe"), &["/setactive", guid]).map(|_| ())
+    }
+
+    fn duplicar_plano(&mut self, base: &str) -> Res<String> {
+        let s = rodar(&caminho_sistema("powercfg.exe"), &["-duplicatescheme", base])?;
+        extrair_guid(&s).ok_or_else(|| "powercfg não devolveu o plano criado".into())
+    }
+
+    fn apagar_plano(&mut self, guid: &str) -> Res<()> {
+        rodar(&caminho_sistema("powercfg.exe"), &["-delete", guid]).map(|_| ())
+    }
+
+    fn suspender(&mut self, pid: u32) -> Res<()> {
+        unsafe {
+            let h = OpenProcess(PROCESS_SUSPEND_RESUME, 0, pid);
+            if h == 0 {
+                return Err(erro_win("abrir processo", GetLastError() as i64));
+            }
+            let h = Handle(h);
+            let st = NtSuspendProcess(h.0);
+            if st != 0 {
+                return Err(format!("o Windows recusou congelar (status 0x{:08x})", st as u32));
+            }
+        }
+        Ok(())
+    }
+
+    fn retomar(&mut self, pid: u32) -> Res<()> {
+        unsafe {
+            let h = OpenProcess(PROCESS_SUSPEND_RESUME, 0, pid);
+            if h == 0 {
+                return Err(erro_win("abrir processo", GetLastError() as i64));
+            }
+            let h = Handle(h);
+            let st = NtResumeProcess(h.0);
+            if st != 0 {
+                return Err(format!("o Windows recusou retomar (status 0x{:08x})", st as u32));
+            }
+        }
+        Ok(())
     }
 
     fn prioridade(&self, pid: u32) -> Res<Prioridade> {

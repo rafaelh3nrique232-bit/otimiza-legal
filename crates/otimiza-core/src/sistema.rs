@@ -86,9 +86,16 @@ pub trait Sistema: Send {
     /// GUID do plano de energia ativo.
     fn plano_ativo(&self) -> Res<String>;
     fn definir_plano(&mut self, guid: &str) -> Res<()>;
+    /// Cria uma cópia de um plano (ex.: o Desempenho Máximo escondido) e devolve o GUID novo.
+    fn duplicar_plano(&mut self, base: &str) -> Res<String>;
+    fn apagar_plano(&mut self, guid: &str) -> Res<()>;
 
     fn prioridade(&self, pid: u32) -> Res<Prioridade>;
     fn definir_prioridade(&mut self, pid: u32, p: Prioridade) -> Res<()>;
+
+    /// Congela um processo (para de usar CPU até ser retomado). Nunca usado no jogo.
+    fn suspender(&mut self, pid: u32) -> Res<()>;
+    fn retomar(&mut self, pid: u32) -> Res<()>;
 
     fn servico_rodando(&self, nome: &str) -> Res<bool>;
     fn parar_servico(&mut self, nome: &str) -> Res<()>;

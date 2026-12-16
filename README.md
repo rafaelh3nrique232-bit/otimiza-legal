@@ -6,9 +6,42 @@ o jogo fecha, **tudo volta exatamente como estava**.
 
 Feito em **Rust + Tauri 2**, com interface em HTML/CSS/JS puro. Código aberto (MIT), custo zero.
 
-> **Versão 0.2.** O núcleo tem 27 testes automáticos e o app completo rodou em modo
-> simulação. O build para Windows acontece no GitHub Actions (veja abaixo). Teste numa
-> máquina sua, com um ponto de restauração criado.
+> **Versão 0.3.** O núcleo tem 39 testes automáticos e o app completo rodou em modo
+> simulação, com medição de FPS de teste. O build para Windows acontece no GitHub Actions
+> (veja abaixo). Teste numa máquina sua, com um ponto de restauração criado.
+
+## Novo na v0.3: modo Turbo, FPS medido e relatórios
+
+**A pergunta certa é "funcionou no meu PC?"**: a v0.3 mede isso. O app passa a medir o FPS
+real de cada partida com o **PresentMon**, da Intel (código aberto, licença MIT), que lê os
+quadros pelo rastreamento de eventos do Windows, de fora do jogo, sem injetar nada. O
+instalador já traz o PresentMon.
+
+- **Painel:** FPS ao vivo, 1% low, travadas e se o gargalo é a placa de vídeo ou o processador.
+- **Medir sem otimizar (referência):** grava uma partida sem mudar nada no PC, para servir de base.
+- **Aba Relatórios:** lista todas as partidas, com gráfico de FPS e CPU ao longo do tempo,
+  e **compara** uma partida de referência com uma otimizada. O resultado diz, honestamente,
+  se ajudou, se piorou ou se a diferença está dentro da variação normal (±3%).
+- **Log em texto** (`otimiza-legal.log`) com tudo o que o app fez, e partidas em CSV
+  (abrem no Excel). Há botões para "Ver log", "Abrir pasta de logs" e "Copiar relatório".
+
+Para medir FPS, o app precisa estar aberto **como administrador** (exigência do Windows para o
+rastreamento de eventos).
+
+**Perfil Turbo** (o mais agressivo). Tudo do Competitivo, mais:
+
+| Otimização | O que faz | Admin |
+|---|---|---|
+| Plano Desempenho Máximo | Cria um plano "Desempenho Máximo" só para a partida (processador sem economia nem núcleos estacionados) e apaga depois. Se o Windows bloquear, usa o Alto desempenho | não |
+| Serviços em segundo plano | Pausa SysMain, DiagTrack, BITS e MapsBroker durante a partida | sim |
+| Congelar apps escolhidos | Congela por completo os apps da lista "Congelar durante o jogo" (começa vazia) e descongela depois | não |
+| Jogos em janela | Liga a otimização do Windows 11 para jogos DX10/11 em janela ou sem borda | não |
+| Transparência | Desliga os efeitos de transparência durante a partida | não |
+
+**Ficou de fora, de propósito:** ajustes que circulam como "tweaks de FPS" mas só valem
+depois de reiniciar o PC (MMCSS, NetworkThrottlingIndex, resolução global do timer). Esses
+não dá para ligar e desligar por partida, e a diferença medida costuma ser nula. Também
+continuam de fora overclock, desligar o antivírus e mexer em jogos com anti-cheat.
 
 ## Novo na v0.2: pasta do jogo e texturas atrasadas
 
@@ -92,7 +125,7 @@ são editáveis e as configurações ficam num arquivo de texto (`config.toml`).
 2. O workflow `.github/workflows/build.yml` roda sozinho: testes → clippy → instalador.
 3. Baixe o resultado em **Actions → último build → Artifacts**. Vêm o instalador NSIS,
    um `.exe` portátil e o `SHA256SUMS.txt`.
-4. Para publicar uma versão: `git tag v0.2.0 && git push --tags`. Isso cria uma Release com os arquivos.
+4. Para publicar uma versão: `git tag v0.3.0 && git push --tags`. Isso cria uma Release com os arquivos.
 
 Sem assinatura, o Windows mostra o aviso do SmartScreen ("Mais informações → Executar assim
 mesmo"). Depois da primeira Release, dá para pedir a assinatura gratuita da
@@ -113,6 +146,10 @@ cargo test -p otimiza-core
 Algumas otimizações precisam de administrador. O app abre como usuário comum e mostra o
 botão **"Abrir como administrador"** quando você quiser liberar tudo.
 
+**Testar a medição sem jogo de verdade:** a variável de ambiente `OTIMIZA_PRESENTMON`
+aponta o app para outro programa no lugar do PresentMon (usado nos testes, com um script que
+imita o CSV dele).
+
 **Sem Windows?** No Linux e no macOS o app roda em **modo simulação**: lê CPU, RAM e
 processos de verdade, mas não altera nada. Para ver só a interface, abra `ui/index.html`
 no navegador: ela carrega uma demonstração com dados de exemplo.
@@ -129,21 +166,27 @@ crates/otimiza-core/      núcleo, sem interface
   medidor.rs              CPU, RAM, processos, temperatura (só leitura)
   detector.rs             reconhece o jogo pelo nome do .exe
   jogo.rs                 análise da pasta do jogo e ajuste de streaming (v0.2)
+  fps.rs                  leitura do CSV do PresentMon: FPS, 1% low, travadas, gargalo (v0.3)
+  sessao.rs               partidas gravadas e comparação referência × otimizada (v0.3)
+  registro.rs             log em texto com rotação (v0.3)
   sistema/windows.rs      chamadas ao Windows (registro, prioridade, energia, serviços)
   sistema/simulado.rs     sistema de mentira para testes e para rodar fora do Windows
   testes.rs               testes de ponta a ponta
 src-tauri/                app: comandos, laço do vigia, bandeja do sistema
+  src/medicao.rs          roda o PresentMon no processo do jogo
+  licencas/               licença do PresentMon (MIT), incluída no instalador
 ui/                       interface (HTML, CSS e JS puros) + demonstração (mock.js)
 ```
 
 ## Próximos passos (roteiro)
 
-- **v0.3** — serviço separado para as ações de administrador (sem precisar reabrir o app),
+- **v0.4** — serviço separado para as ações de administrador (sem precisar reabrir o app),
   início junto com o Windows, uma instância só.
-- **v0.4** — FPS e tempo de frame via ETW (método do PresentMon), regras de *stutter* e *ping*,
-  e relatório de antes e depois da partida.
-- **v0.5** — beta aberto, assinatura gratuita, VirusTotal no build e publicação no winget.
+- **v0.5** — regras do vigia usando o FPS ao vivo (travadas → descobrir o culpado), ping e
+  perda de pacotes.
+- **v0.6** — beta aberto, assinatura gratuita, VirusTotal no build e publicação no winget.
 
 ## Licença
 
-MIT. Veja `LICENSE`.
+MIT. Veja `LICENSE`. O instalador inclui o PresentMon, © Intel Corporation, também sob
+licença MIT (`src-tauri/licencas/PresentMon-LICENSE.txt`).

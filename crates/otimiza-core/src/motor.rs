@@ -13,6 +13,10 @@ use crate::sistema::{Prioridade, Raiz, Sistema, ValorReg};
 use serde::{Deserialize, Serialize};
 
 pub const PLANO_ALTO_DESEMPENHO: &str = "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c";
+/// Modelo do plano "Desempenho Máximo" (escondido no Windows; precisa ser duplicado para usar).
+pub const PLANO_MAXIMO_BASE: &str = "e9a42b02-d5df-448d-aa00-03f14749eb61";
+const SERVICOS_EXTRAS: &[&str] = &["SysMain", "DiagTrack", "BITS", "MapsBroker"];
+const DX_GLOBAL: &str = r"Software\Microsoft\DirectX\UserGpuPreferences";
 const IFEO: &str = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options";
 const INTERFACES: &str = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces";
 const SERVICOS_ATUALIZACAO: &[&str] = &["wuauserv", "UsoSvc", "DoSvc"];
@@ -31,6 +35,8 @@ pub enum Acao {
     Prioridade { pid: u32, processo: String, nova: Prioridade },
     PararServico { nome: String },
     LimparMemoria,
+    PlanoMaximo,
+    Suspender { pid: u32, processo: String },
 }
 
 /// Registro do que foi alterado, com o valor anterior — é o que permite desfazer.
@@ -41,6 +47,9 @@ pub enum Mudanca {
     Plano { anterior: String },
     Prioridade { pid: u32, processo: String, anterior: Prioridade },
     Servico { nome: String },
+    /// Plano de energia trocado durante o jogo; `criado` = plano temporário que será apagado.
+    PlanoTemporario { anterior: String, criado: Option<String> },
+    Suspenso { pid: u32, processo: String },
     /// Arquivo de configuração de um jogo. `anterior` = conteúdo original (None = não existia).
     Arquivo { caminho: String, anterior: Option<String> },
 }
@@ -82,6 +91,29 @@ fn nome_plano(guid: &str) -> &'static str {
     }
 }
 
+/// Liga/atualiza uma opção dentro do texto "Chave=valor;Chave2=valor;" do DirectX, mantendo as outras.
+pub fn definir_opcao_dx(atual: &str, chave: &str, valor: &str) -> String {
+    let mut partes: Vec<(String, String)> = atual
+        .split(';')
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| match p.split_once('=') {
+            Some((k, v)) => (k.trim().to_string(), v.trim().to_string()),
+            None => (p.trim().to_string(), String::new()),
+        })
+        .collect();
+    match partes.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(chave)) {
+        Some(p) => p.1 = valor.to_string(),
+        None => partes.push((chave.to_string(), valor.to_string())),
+    }
+    partes.iter().map(|(k, v)| format!("{k}={v};")).collect()
+}
+
+/// "Desempenho máximo" substitui o "Alto desempenho" quando os dois estão ligados.
+pub fn resolver_conflitos<'a>(ids: &[&'a str]) -> Vec<&'a str> {
+    let maximo = ids.contains(&"plano_maximo");
+    ids.iter().copied().filter(|id| !(maximo && *id == "plano_energia")).collect()
+}
+
 fn reg(raiz: Raiz, caminho: &str, nome: &str, valor: ValorReg) -> Acao {
     Acao::Registro { raiz, caminho: caminho.into(), nome: nome.into(), valor }
 }
@@ -113,6 +145,32 @@ pub fn planejar(id: &str, sis: &dyn Sistema, ctx: &Contexto) -> Result<Vec<Acao>
         }
         "pausar_atualizacoes" => SERVICOS_ATUALIZACAO.iter().map(|s| Acao::PararServico { nome: s.to_string() }).collect(),
         "pausar_indexacao" => vec![Acao::PararServico { nome: "WSearch".into() }],
+        "plano_maximo" => vec![Acao::PlanoMaximo],
+        "servicos_extras" => SERVICOS_EXTRAS.iter().map(|s| Acao::PararServico { nome: s.to_string() }).collect(),
+        "congelar_apps" => {
+            let lista: Vec<String> = ctx.cfg.apps_congelar.iter().map(|s| s.to_lowercase()).collect();
+            let meu = std::process::id();
+            ctx.processos
+                .iter()
+                .filter(|p| lista.contains(&p.nome.to_lowercase()))
+                .filter(|p| !ctx.cfg.protegido(&p.nome) && p.pid != meu)
+                .filter(|p| ctx.jogo.map(|j| j.pid != p.pid && !j.exe.eq_ignore_ascii_case(&p.nome)).unwrap_or(true))
+                .map(|p| Acao::Suspender { pid: p.pid, processo: p.nome.clone() })
+                .collect()
+        }
+        "janela_flip" => {
+            let atual = match sis.ler_registro(Raiz::Usuario, DX_GLOBAL, "DirectXUserGlobalSettings").ok().flatten() {
+                Some(ValorReg::Texto(t)) => t,
+                _ => String::new(),
+            };
+            vec![reg(Raiz::Usuario, DX_GLOBAL, "DirectXUserGlobalSettings", ValorReg::Texto(definir_opcao_dx(&atual, "SwapEffectUpgradeEnable", "1")))]
+        }
+        "transparencia" => vec![reg(
+            Raiz::Usuario,
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "EnableTransparency",
+            ValorReg::Dword(0),
+        )],
         "memoria_espera" => {
             if ctx.ram_livre_pct < ctx.cfg.limites.ram_livre_min_pct {
                 vec![Acao::LimparMemoria]
@@ -194,6 +252,30 @@ pub fn executar(acao: &Acao, sis: &mut dyn Sistema) -> Result<Option<Mudanca>, S
             sis.limpar_memoria_espera()?;
             Ok(None)
         }
+        Acao::PlanoMaximo => {
+            let anterior = sis.plano_ativo()?;
+            match sis.duplicar_plano(PLANO_MAXIMO_BASE) {
+                Ok(novo) => {
+                    if let Err(e) = sis.definir_plano(&novo) {
+                        let _ = sis.apagar_plano(&novo);
+                        return Err(e);
+                    }
+                    Ok(Some(Mudanca::PlanoTemporario { anterior, criado: Some(novo) }))
+                }
+                // Alguns notebooks bloqueiam o Desempenho Máximo: usa o Alto desempenho.
+                Err(_) => {
+                    if anterior.eq_ignore_ascii_case(PLANO_ALTO_DESEMPENHO) {
+                        return Ok(None);
+                    }
+                    sis.definir_plano(PLANO_ALTO_DESEMPENHO)?;
+                    Ok(Some(Mudanca::PlanoTemporario { anterior, criado: None }))
+                }
+            }
+        }
+        Acao::Suspender { pid, processo } => {
+            sis.suspender(*pid)?;
+            Ok(Some(Mudanca::Suspenso { pid: *pid, processo: processo.clone() }))
+        }
     }
 }
 
@@ -204,6 +286,14 @@ pub fn reverter(m: &Mudanca, sis: &mut dyn Sistema) -> Result<(), String> {
         Mudanca::Plano { anterior } => sis.definir_plano(anterior),
         Mudanca::Prioridade { pid, anterior, .. } => sis.definir_prioridade(*pid, *anterior),
         Mudanca::Servico { nome } => sis.iniciar_servico(nome),
+        Mudanca::PlanoTemporario { anterior, criado } => {
+            sis.definir_plano(anterior)?;
+            match criado {
+                Some(g) => sis.apagar_plano(g),
+                None => Ok(()),
+            }
+        }
+        Mudanca::Suspenso { pid, .. } => sis.retomar(*pid),
         Mudanca::Arquivo { caminho, anterior: Some(txt) } => std::fs::write(caminho, txt).map_err(|e| format!("{caminho}: {e}")),
         Mudanca::Arquivo { caminho, anterior: None } => match std::fs::remove_file(caminho) {
             Ok(()) => Ok(()),
@@ -222,6 +312,12 @@ pub fn descrever_mudanca(m: &Mudanca) -> String {
         Mudanca::Plano { anterior } => format!("plano de energia voltou para {}", nome_plano(anterior)),
         Mudanca::Prioridade { processo, anterior, .. } => format!("{processo} voltou para prioridade {}", anterior.nome()),
         Mudanca::Servico { nome } => format!("serviço {nome} ligado de novo"),
+        Mudanca::PlanoTemporario { anterior, criado } => format!(
+            "plano de energia voltou para {}{}",
+            nome_plano(anterior),
+            if criado.is_some() { " (plano temporário apagado)" } else { "" }
+        ),
+        Mudanca::Suspenso { processo, .. } => format!("{processo} descongelado"),
         Mudanca::Arquivo { caminho, anterior } => {
             let arq = caminho.rsplit(['\\', '/']).next().unwrap_or(caminho);
             if anterior.is_some() { format!("{arq} voltou ao conteúdo original") } else { format!("{arq} criado pelo app foi removido") }
@@ -262,11 +358,17 @@ pub fn descrever_acao(acao: &Acao, sis: &dyn Sistema) -> String {
             Err(_) => format!("Serviço {nome}: estado desconhecido → pausado"),
         },
         Acao::LimparMemoria => "Esvaziar a memória em espera uma vez".into(),
+        Acao::PlanoMaximo => {
+            let atual = sis.plano_ativo().map(|g| nome_plano(&g).to_string()).unwrap_or_else(|_| "desconhecido".into());
+            format!("Plano de energia: {atual} → Desempenho máximo (criado só durante o jogo e apagado depois)")
+        }
+        Acao::Suspender { pid, processo } => format!("{processo} (pid {pid}): congelado até o fim da partida"),
     }
 }
 
 pub fn previa(ids: &[&str], sis: &dyn Sistema, ctx: &Contexto) -> Vec<ItemPrevia> {
-    ids.iter()
+    resolver_conflitos(ids)
+        .iter()
         .filter_map(|id| catalogo::otimizacao(id).map(|i| (id, i)))
         .map(|(id, info)| match planejar(id, sis, ctx) {
             Ok(acoes) => ItemPrevia {
@@ -287,7 +389,7 @@ pub fn previa(ids: &[&str], sis: &dyn Sistema, ctx: &Contexto) -> Vec<ItemPrevia
 /// Aplica uma lista de otimizações, registrando cada mudança no diário antes de seguir.
 pub fn aplicar(ids: &[&str], sis: &mut dyn Sistema, ctx: &Contexto, diario: &mut Diario) -> Vec<ItemResultado> {
     let mut out = Vec::new();
-    for id in ids {
+    for id in &resolver_conflitos(ids) {
         let nome = catalogo::otimizacao(id).map(|i| i.nome).unwrap_or(id).to_string();
         let acoes = match planejar(id, &*sis, ctx) {
             Ok(a) => a,

@@ -42,6 +42,7 @@
     document.querySelectorAll("nav button").forEach((b) => b.setAttribute("aria-selected", b.dataset.tela === nome));
     document.querySelectorAll(".tela").forEach((s) => s.classList.toggle("mostrar", s.id === "t-" + nome));
     $("main").scrollTop = 0;
+    if (nome === "relatorios") carregarSessoes();
   }
   $("nav").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-tela]");
@@ -66,7 +67,11 @@
       renderListas();
       renderSeletorPasta();
     }
-    if (!antes || antes.historico.length !== est.historico.length || antes.historico[0]?.quando !== est.historico[0]?.quando) renderHistorico();
+    if (!antes || antes.historico.length !== est.historico.length || antes.historico[0]?.quando !== est.historico[0]?.quando) {
+      renderHistorico();
+      if ($("#t-relatorios").classList.contains("mostrar")) carregarSessoes();
+    }
+    $("#pastaLogs").textContent = est.pasta_logs ? `Pasta de logs e partidas: ${est.pasta_logs}` : "";
   }
 
   function renderLateral() {
@@ -83,7 +88,9 @@
 
   function renderPainel() {
     const j = E.jogo;
-    $("#jogoRotulo").textContent = E.ativo ? "Modo jogo ligado" : j ? "Jogo detectado" : "Aguardando um jogo";
+    const ref = E.sessao_tipo === "referencia";
+    $("#jogoRotulo").textContent = ref ? "Medindo referência: nada foi alterado" : E.ativo ? "Modo jogo ligado" : j ? "Jogo detectado" : "Aguardando um jogo";
+    $("#medirRef").hidden = E.ativo;
     $("#jogoNome").textContent = j ? j.nome : E.ativo ? "Sem jogo detectado" : "Nenhum jogo da lista aberto";
     $("#jogoSub").textContent = E.ativo
       ? `${E.pendentes} ajuste(s) ativo(s) · tudo volta ao normal ao sair`
@@ -92,7 +99,7 @@
         : "Modo automático desligado: use o botão quando quiser.";
     $("#campo").classList.toggle("ativo", E.ativo);
     const go = $("#go");
-    go.textContent = E.ativo ? "Sair do modo jogo" : "Entrar em campo";
+    go.textContent = E.ativo ? (ref ? "Parar medição" : "Sair do modo jogo") : "Entrar em campo";
     go.classList.toggle("ativo", E.ativo);
     go.disabled = ocupado;
     $("#auto").checked = E.cfg.automatico;
@@ -102,11 +109,16 @@
     const med = [
       ["CPU em uso", fmt(m.cpu_pct) + "%", m.cpu_pct],
       ["RAM em uso", fmt(m.ram_pct) + "%", m.ram_pct, `${fmt(m.ram_usada_mb / 1024, 1)} de ${fmt(m.ram_total_mb / 1024, 1)} GB`],
-      ["Processos", fmt(m.processos), Math.min(100, m.processos / 3)],
+      ["FPS", E.fps ? fmt(E.fps.fps_medio) : "—", E.fps ? Math.min(100, E.fps.fps_medio / 2.4) : 0, E.fps ? null : "aparece com o modo jogo ligado"],
       ["Temperatura", m.temperatura_max_c != null ? fmt(m.temperatura_max_c) + " °C" : "—", m.temperatura_max_c ?? 0, m.temperatura_max_c == null ? "sensor não exposto" : null],
     ];
     $("#medidores").replaceChildren(...med.map(([r, v, p, extra]) =>
       el("div", { class: "m", title: extra || "" }, el("small", {}, r), el("b", {}, v), el("div", { class: "barra-m" }, el("i", { style: `width:${Math.max(0, Math.min(100, p))}%` })))));
+
+    const gargalo = { gpu: "placa de vídeo (normal em jogo pesado)", cpu: "processador" };
+    $("#fpsLinha").textContent = E.fps
+      ? `1% low ${fmt(E.fps.fps_1_low)} · ${E.fps.travadas} travada(s) nos últimos 3 s` + (E.fps.gargalo ? ` · limitado pela ${gargalo[E.fps.gargalo]}` : "")
+      : E.ativo ? (E.fps_status || "") : "O FPS é medido pelo PresentMon (Intel) quando o modo jogo liga com um jogo aberto.";
 
     const res = $("#resultados");
     if (!E.resultados.length) res.replaceChildren(el("li", {}, el("span", { class: "pt" }), el("span", {}, E.ativo ? "Nada foi preciso mudar." : "Quando o modo jogo ligar, cada otimização aparece aqui com o resultado.")));
@@ -194,6 +206,7 @@
       el("span", {}, n, el("button", { "aria-label": "Remover " + n, onclick: () => salvar((c) => c[chave].splice(i, 1)) }, "×"))));
     tags("apps_segundo_plano", "#listaApps");
     tags("protegidos", "#listaProt");
+    tags("apps_congelar", "#listaCongelar");
   }
 
   function renderHistorico() {
@@ -289,6 +302,135 @@
     analisar();
   });
 
+  // ---------- Relatórios ----------
+  let sessoes = [];
+  let textoRelatorio = "";
+  const dur = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, "0")} s` : `${s} s`);
+  const nOuTraco = (v, c = 0) => (v == null ? "—" : fmt(v, c));
+
+  async function carregarSessoes() {
+    sessoes = await chamar("listar_sessoes");
+    const tb = $("#sessoes");
+    if (!sessoes.length) {
+      tb.replaceChildren(el("tr", {}, el("td", { colspan: 8, class: "vazio" }, "Nenhuma partida gravada ainda. Ligue o modo jogo com um jogo aberto.")));
+    } else {
+      tb.replaceChildren(...sessoes.map((x) => el("tr", { "data-id": x.id },
+        el("td", {}, x.inicio), el("td", {}, x.jogo),
+        el("td", {}, el("span", { class: "tipo " + x.tipo }, x.tipo === "referencia" ? "Referência" : "Otimizada")),
+        el("td", { class: "num" }, dur(x.duracao_s)),
+        el("td", { class: "num" }, nOuTraco(x.fps_medio)), el("td", { class: "num" }, nOuTraco(x.fps_1_low)),
+        el("td", { class: "num" }, nOuTraco(x.travadas_min, 1)),
+        el("td", {}, el("button", { class: "mini", onclick: () => verSessao(x.id) }, "Ver"),
+          el("button", { class: "mini", onclick: async () => { sessoes = await chamar("apagar_sessao", { id: x.id }); carregarSessoes(); $("#detalheSessao").replaceChildren(); } }, "Apagar")))));
+    }
+    const opcoes = (tipo) => sessoes.filter((x) => x.tipo === tipo).map((x) => el("option", { value: x.id }, `${x.inicio} · ${x.jogo}` + (x.fps_medio ? ` · ${fmt(x.fps_medio)} FPS` : "")));
+    const sr = $("#selRef"), so = $("#selOtim");
+    const [vr, vo] = [sr.value, so.value];
+    sr.replaceChildren(...opcoes("referencia"));
+    so.replaceChildren(...opcoes("otimizada"));
+    if (vr && [...sr.options].some((o) => o.value === vr)) sr.value = vr;
+    if (vo && [...so.options].some((o) => o.value === vo)) so.value = vo;
+    // Sugere a otimizada mais recente do mesmo jogo da referência escolhida.
+    if (!vo && sr.value) {
+      const jogo = sessoes.find((x) => x.id === sr.value)?.jogo;
+      const par = sessoes.find((x) => x.tipo === "otimizada" && x.jogo === jogo);
+      if (par) so.value = par.id;
+    }
+    $("#comparar").disabled = !(sr.value && so.value);
+    if (!sr.options.length || !so.options.length) {
+      $("#resultadoComp").replaceChildren(el("p", { class: "nota" }, "Para comparar, você precisa de pelo menos uma partida de referência e uma otimizada."));
+    }
+  }
+
+  $("#selRef").addEventListener("change", () => ($("#comparar").disabled = !($("#selRef").value && $("#selOtim").value)));
+  $("#selOtim").addEventListener("change", () => ($("#comparar").disabled = !($("#selRef").value && $("#selOtim").value)));
+
+  $("#comparar").addEventListener("click", async () => {
+    const c = await chamar("comparar_sessoes", { referencia: $("#selRef").value, otimizada: $("#selOtim").value });
+    const classe = c.veredito.startsWith("As otimizações ajudaram") ? "bom" : c.veredito.startsWith("Ficou pior") ? "ruim" : "";
+    $("#resultadoComp").replaceChildren(
+      el("p", { class: "veredito " + classe }, c.veredito),
+      el("div", { class: "scroll" }, el("table", { class: "tab-comp" },
+        el("thead", {}, el("tr", {}, el("th", {}, "Métrica"), el("th", {}, "Referência"), el("th", {}, "Otimizada"), el("th", {}, "Diferença"))),
+        el("tbody", {}, ...c.linhas.map((l) => el("tr", {}, el("td", {}, l.metrica), el("td", {}, l.referencia), el("td", {}, l.otimizada),
+          el("td", { class: l.melhorou === true ? "mais" : l.melhorou === false ? "menos" : "" }, l.diferenca)))))),
+      ...c.avisos.map((a) => el("p", { class: "aviso-comp" }, a)));
+    const ref = sessoes.find((x) => x.id === $("#selRef").value), otm = sessoes.find((x) => x.id === $("#selOtim").value);
+    textoRelatorio = [`Otimiza Legal ${E.versao} — comparação`, `Referência: ${ref?.inicio} · ${ref?.jogo} · ${dur(ref?.duracao_s || 0)}`,
+      `Otimizada: ${otm?.inicio} · ${otm?.jogo} · perfil ${otm?.perfil} · ${dur(otm?.duracao_s || 0)}`, `Resultado: ${c.veredito}`,
+      ...c.linhas.map((l) => `- ${l.metrica}: ${l.referencia} → ${l.otimizada} (${l.diferenca})`), ...c.avisos.map((a) => `Aviso: ${a}`)].join("\n");
+  });
+
+  async function verSessao(id) {
+    const x = await chamar("ver_sessao", { id });
+    document.querySelectorAll("#sessoes tr").forEach((tr) => tr.classList.toggle("sel", tr.dataset.id === id));
+    const f = x.fps;
+    const fig = el("div", { class: "grafico" });
+    $("#detalheSessao").replaceChildren(el("div", { class: "card" },
+      el("h2", {}, `${x.jogo} · ${x.inicio}`),
+      el("p", { class: "nota" }, `${x.tipo === "referencia" ? "Referência (sem otimizar)" : "Otimizada, perfil " + x.perfil} · ${dur(x.duracao_s)} · CPU média ${fmt(x.cpu_medio)}% · RAM média ${fmt(x.ram_medio)}%` +
+        (x.temp_max != null ? ` · temperatura máxima ${fmt(x.temp_max)} °C` : "")),
+      f ? el("p", {}, `FPS médio ${fmt(f.fps_medio)} · 1% low ${fmt(f.fps_1_low)} · quadro mais lento (p99) ${fmt(f.frametime_p99_ms, 1)} ms · ${f.travadas} travadas em ${fmt(f.quadros)} quadros` +
+        (f.gpu_ocupada_pct != null ? ` · placa de vídeo ocupada ${fmt(f.gpu_ocupada_pct)}% do tempo` : "")) : el("p", { class: "nota" }, "Sem FPS medido nesta partida."),
+      el("div", { class: "legenda" }, el("span", {}, el("i", { style: "background:var(--azul)" }), "FPS"), el("span", {}, el("i", { style: "background:var(--ciano)" }), "1% low"), el("span", {}, el("i", { style: "background:#9aa7c4" }), "CPU % (escala da direita)")),
+      fig,
+      x.eventos.length ? el("details", {}, el("summary", {}, `O que aconteceu (${x.eventos.length})`), el("ul", { class: "nota" }, ...x.eventos.map((e) => el("li", {}, e)))) : null));
+    desenharGrafico(fig, x.amostras);
+    textoRelatorio = [`Otimiza Legal ${E.versao} — partida`, `${x.jogo} · ${x.inicio} · ${x.tipo} · perfil ${x.perfil} · ${dur(x.duracao_s)}`,
+      f ? `FPS médio ${fmt(f.fps_medio)} | 1% low ${fmt(f.fps_1_low)} | p99 ${fmt(f.frametime_p99_ms, 1)} ms | ${f.travadas} travadas | gargalo: ${f.gargalo || "?"}` : "Sem FPS medido",
+      `CPU média ${fmt(x.cpu_medio)}% | RAM média ${fmt(x.ram_medio)}%`, `Otimizações: ${x.otimizacoes.join(", ") || "nenhuma"}`, ...x.eventos.slice(0, 40)].join("\n");
+  }
+
+  function desenharGrafico(box, amostras) {
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    box.append(svg);
+    const desenhar = () => {
+      const W = box.clientWidth, H = box.clientHeight;
+      if (!W || !amostras.length) return;
+      const m = { l: 40, r: 40, t: 10, b: 24 };
+      const tMax = Math.max(1, amostras[amostras.length - 1].t);
+      const fpsMax = Math.max(30, ...amostras.map((a) => a.fps || 0)) * 1.1;
+      const x = (t) => m.l + (t / tMax) * (W - m.l - m.r);
+      const y = (v, max) => H - m.b - (v / max) * (H - m.t - m.b);
+      const linha = (sel, max) => {
+        let d = "", aberto = false;
+        for (const a of amostras) {
+          const v = sel(a);
+          if (v == null) { aberto = false; continue; }
+          d += `${aberto ? "L" : "M"}${x(a.t).toFixed(1)},${y(v, max).toFixed(1)}`;
+          aberto = true;
+        }
+        return d;
+      };
+      const ticks = [0, 0.25, 0.5, 0.75, 1].map((k) => Math.round(fpsMax * k / 10) * 10);
+      const curto = W < 520;
+      svg.innerHTML =
+        ticks.map((v) => `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v, fpsMax)}" y2="${y(v, fpsMax)}" stroke="var(--linha)"/><text x="${m.l - 6}" y="${y(v, fpsMax) + 4}" text-anchor="end" font-size="11" fill="var(--suave)">${v}</text>`).join("") +
+        [0, 50, 100].map((v) => `<text x="${W - m.r + 6}" y="${y(v, 100) + 4}" font-size="11" fill="#9aa7c4">${v}%</text>`).join("") +
+        `<path d="${linha((a) => a.cpu, 100)}" fill="none" stroke="#9aa7c4" stroke-width="1.5"/>` +
+        `<path d="${linha((a) => a.fps_1_low, fpsMax)}" fill="none" stroke="var(--ciano)" stroke-width="2"/>` +
+        `<path d="${linha((a) => a.fps, fpsMax)}" fill="none" stroke="var(--azul)" stroke-width="2.5"/>` +
+        (curto ? "" : [0, 0.5, 1].map((k) => `<text x="${x(tMax * k)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--suave)">${Math.round(tMax * k / 60)} min</text>`).join(""));
+    };
+    const ro = new ResizeObserver(desenhar);
+    ro.observe(box);
+  }
+
+  $("#verLog").addEventListener("click", async () => {
+    const linhas = await chamar("ler_log");
+    abrirDialogo("Log do Otimiza Legal", [
+      el("pre", { class: "log" }, linhas.length ? linhas.join("\n") : "Log vazio."),
+      el("button", { class: "btn", onclick: async () => {
+        try { await navigator.clipboard.writeText(linhas.join("\n")); toast("Log copiado."); } catch { toast("Não foi possível copiar."); }
+      } }, "Copiar log")]);
+  });
+  $("#abrirLogs").addEventListener("click", () => chamar("abrir_pasta_logs"));
+  $("#copiarRel").addEventListener("click", async () => {
+    if (!textoRelatorio) return toast("Abra uma partida (Ver) ou faça uma comparação primeiro.");
+    try { await navigator.clipboard.writeText(textoRelatorio); toast("Relatório copiado. Cole onde quiser."); } catch { toast("Não foi possível copiar."); }
+  });
+
   // ---------- Ações ----------
   async function salvar(mudar) {
     const c = structuredClone(E.cfg);
@@ -307,13 +449,18 @@
     $("#go").textContent = E.ativo ? "Desfazendo…" : "Aplicando…";
     try {
       const novo = await chamar(E.ativo ? "sair_do_modo_jogo" : "entrar_em_campo");
-      toast(novo.ativo ? "Modo jogo ligado. Bom jogo!" : "Tudo voltou ao normal.");
+      toast(novo.ativo ? "Modo jogo ligado. Bom jogo!" : "Tudo voltou ao normal. A partida foi gravada em Relatórios.");
       ocupado = false;
       render(novo);
     } catch {
       ocupado = false;
       render(E);
     }
+  });
+
+  $("#medirRef").addEventListener("click", async () => {
+    render(await chamar("medir_referencia"));
+    toast("Medindo sem otimizar. Jogue uns 5 minutos e clique em Parar medição.");
   });
 
   $("#auto").addEventListener("change", (e) => salvar((c) => (c.automatico = e.target.checked)));

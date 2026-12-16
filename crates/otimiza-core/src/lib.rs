@@ -10,10 +10,13 @@
 pub mod catalogo;
 pub mod config;
 pub mod detector;
+pub mod fps;
 pub mod diario;
 pub mod jogo;
 pub mod medidor;
 pub mod motor;
+pub mod registro;
+pub mod sessao;
 pub mod sistema;
 pub mod vigia;
 

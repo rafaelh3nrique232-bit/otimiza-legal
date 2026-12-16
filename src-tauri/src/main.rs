@@ -1,20 +1,26 @@
 // Sem janela de console no Windows (em release).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod medicao;
+
+use medicao::Medicao;
 use otimiza_core::catalogo::{self, InfoOtimizacao, InfoRegra, Preset};
 use otimiza_core::config::Config;
 use otimiza_core::detector::{self, JogoDetectado};
 use otimiza_core::diario::Diario;
 use otimiza_core::jogo::{self as analise, AjustesJogos, Ambiente, AnaliseJogo};
 use otimiza_core::medidor::{self, Medidor, Metricas, ProcInfo};
-use otimiza_core::motor::{self, Contexto, ItemPrevia, ItemResultado, Mudanca, PLANO_ALTO_DESEMPENHO};
+use otimiza_core::fps::Estatisticas;
+use otimiza_core::motor::{self, Contexto, ItemPrevia, ItemResultado, Mudanca};
+use otimiza_core::registro::Log;
+use otimiza_core::sessao::{self, Comparacao, Gravador, ResumoSessao, Sessao, Tipo};
 use otimiza_core::sistema::{self, Sistema};
 use otimiza_core::vigia::{Evento, Vigia};
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
@@ -47,6 +53,11 @@ struct Nucleo {
     resultados: Vec<ItemResultado>,
     eventos: VecDeque<Evento>,
     historico: Vec<RegistroHist>,
+    log: Log,
+    medicao: Medicao,
+    gravador: Option<Gravador>,
+    inicio: Option<Instant>,
+    sessoes_dir: PathBuf,
 }
 
 #[derive(Clone, Serialize)]
@@ -66,6 +77,12 @@ struct EstadoUi {
     resultados: Vec<ItemResultado>,
     eventos: Vec<Evento>,
     historico: Vec<RegistroHist>,
+    /// FPS dos últimos segundos (se estiver medindo).
+    fps: Option<Estatisticas>,
+    fps_status: String,
+    /// Tipo da sessão em andamento: otimizada ou referência.
+    sessao_tipo: Option<Tipo>,
+    pasta_logs: String,
 }
 
 fn agora() -> String {
@@ -80,7 +97,13 @@ impl Nucleo {
             .ok()
             .and_then(|t| serde_json::from_str(&t).ok())
             .unwrap_or_default();
+        let log = Log::novo(dir.join("logs").join("otimiza-legal.log"));
         let mut n = Nucleo {
+            log,
+            medicao: Medicao::default(),
+            gravador: None,
+            inicio: None,
+            sessoes_dir: dir.join("sessoes"),
             cfg: Config::carregar(&cfg_path),
             cfg_path,
             hist_path,
@@ -97,9 +120,16 @@ impl Nucleo {
             eventos: VecDeque::new(),
             historico,
         };
+        n.log.info(&format!(
+            "Otimiza Legal {} iniciado (administrador: {}, simulação: {})",
+            env!("CARGO_PKG_VERSION"),
+            if n.sis.admin() { "sim" } else { "não" },
+            if n.sis.simulado() { "sim" } else { "não" }
+        ));
         // Sobrou algo no diário? O app (ou o PC) fechou no meio de uma partida: desfaz tudo.
         if n.diario.pendentes() > 0 {
             let linhas = n.diario.reverter_tudo(n.sis.as_mut());
+            n.log.aviso(&format!("Recuperação após fechamento inesperado:\n{}", linhas.join("\n")));
             n.registrar("Recuperação: o app fechou no meio de uma partida e desfez tudo", linhas);
         }
         n.medidor.atualizar();
@@ -132,35 +162,81 @@ impl Nucleo {
     }
 
     fn entrar(&mut self, automatico: bool) {
+        self.iniciar_sessao(Tipo::Otimizada, automatico);
+    }
+
+    /// Liga o modo jogo. Na sessão de referência nada é alterado: só mede, para comparar depois.
+    fn iniciar_sessao(&mut self, tipo: Tipo, automatico: bool) {
         if self.ativo {
             return;
         }
         let procs = self.medidor.processos();
         let met = self.medidor.metricas();
-        let ids = self.ids();
+        let ids = if tipo == Tipo::Otimizada { self.ids() } else { vec![] };
         let ctx = Contexto { jogo: self.jogo.as_ref(), processos: &procs, cfg: &self.cfg, ram_livre_pct: met.ram_livre_pct };
         self.resultados = motor::aplicar(&ids, self.sis.as_mut(), &ctx, &mut self.diario);
-        let mudou_plano = self.diario.mudancas().iter().any(|m| matches!(m, Mudanca::Plano { .. }));
-        let plano_ok = ids.contains(&"plano_energia") && self.sis.plano_ativo().map(|p| p == PLANO_ALTO_DESEMPENHO).unwrap_or(false);
-        self.vigia = Some(Vigia::novo((mudou_plano || plano_ok).then(|| PLANO_ALTO_DESEMPENHO.to_string())));
+        let mudou_plano = self.diario.mudancas().iter().any(|m| matches!(m, Mudanca::Plano { .. } | Mudanca::PlanoTemporario { .. }));
+        let usa_plano = ids.iter().any(|i| *i == "plano_energia" || *i == "plano_maximo");
+        let esperado = if mudou_plano || usa_plano { self.sis.plano_ativo().ok() } else { None };
+        self.vigia = (tipo == Tipo::Otimizada).then(|| Vigia::novo(esperado));
         self.ativo = true;
         self.sessao_automatica = automatico;
         self.eventos.clear();
+
         let alvo = self.jogo.as_ref().map(|j| j.nome.clone()).unwrap_or_else(|| "sem jogo detectado".into());
-        let linhas = self.resultados.iter().map(|r| format!("{}: {:?} — {}", r.nome, r.status, r.detalhe).to_lowercase()).collect();
+        let perfil = self.jogo_cfg().filter(|j| !j.perfil.is_empty()).map(|j| j.perfil).unwrap_or_else(|| self.cfg.perfil.clone());
+        let mut g = Gravador::novo(&alvo, tipo, &perfil, ids.iter().map(|s| s.to_string()).collect());
+        let linhas: Vec<String> = self.resultados.iter().map(|r| format!("{}: {:?} — {}", r.nome, r.status, r.detalhe).to_lowercase()).collect();
+        for l in &linhas {
+            g.evento(l.clone());
+        }
+        self.gravador = Some(g);
+        self.inicio = Some(Instant::now());
+
+        let medindo = match self.jogo.as_ref().map(|j| j.pid) {
+            Some(pid) => self.medicao.iniciar(pid, self.sis.admin()),
+            None => "sem jogo detectado: FPS não será medido".into(),
+        };
         let modo = if automatico { "automático" } else { "manual" };
-        self.registrar(&format!("Modo jogo ligado ({modo}) — {alvo}"), linhas);
+        let titulo = match tipo {
+            Tipo::Otimizada => format!("Modo jogo ligado ({modo}, perfil {perfil}) — {alvo}"),
+            Tipo::Referencia => format!("Medição de referência, sem otimizar — {alvo}"),
+        };
+        self.log.info(&format!("{titulo}\n{}\n{medindo}", linhas.join("\n")));
+        self.registrar(&titulo, linhas);
     }
 
     fn sair(&mut self, motivo: &str) {
         let linhas = self.diario.reverter_tudo(self.sis.as_mut());
+        self.medicao.parar();
         if self.ativo || !linhas.is_empty() {
             let mut l = linhas;
+            if let Some(g) = self.gravador.take() {
+                let tipo = g.tipo();
+                let s = g.finalizar(self.medicao.sessao().as_ref());
+                let resumo = match &s.fps {
+                    Some(f) => format!(
+                        "partida de {} min: FPS médio {:.0}, 1% low {:.0}, {} travadas",
+                        s.duracao_s / 60,
+                        f.fps_medio,
+                        f.fps_1_low,
+                        f.travadas
+                    ),
+                    None => format!("partida de {} min, sem FPS medido ({})", s.duracao_s / 60, self.medicao.status()),
+                };
+                match sessao::salvar(&self.sessoes_dir, &s) {
+                    Ok(p) => self.log.info(&format!("Sessão {:?} salva em {}: {resumo}", tipo, p.display())),
+                    Err(e) => self.log.aviso(&format!("não foi possível salvar a sessão: {e}")),
+                }
+                l.insert(0, resumo);
+            }
             l.extend(self.eventos.iter().map(|e| format!("[vigia {}] {}", e.hora, e.mensagem)));
+            self.log.info(&format!("Modo jogo desligado — {motivo}\n{}", l.join("\n")));
             self.registrar(&format!("Modo jogo desligado — {motivo}"), l);
         }
         self.ativo = false;
         self.vigia = None;
+        self.inicio = None;
         self.resultados.clear();
     }
 
@@ -187,7 +263,16 @@ impl Nucleo {
             if let Some(v) = self.vigia.as_mut() {
                 novos = v.avaliar(INTERVALO_S, &met, &procs, self.jogo.as_ref(), &self.cfg, self.sis.as_mut(), &mut self.diario);
             }
+            let t = self.inicio.map(|i| i.elapsed().as_secs() as u32).unwrap_or(0);
+            let fps = self.medicao.agora();
+            if let Some(g) = self.gravador.as_mut() {
+                g.amostra(t, &met, fps.as_ref());
+                for e in &novos {
+                    g.evento(format!("[{}] {}", e.hora, e.mensagem));
+                }
+            }
             for e in &novos {
+                self.log.info(&format!("vigia ({}): {}", e.regra, e.mensagem));
                 self.eventos.push_front(e.clone());
             }
             self.eventos.truncate(50);
@@ -253,6 +338,10 @@ impl Nucleo {
             resultados: self.resultados.clone(),
             eventos: self.eventos.iter().cloned().collect(),
             historico: self.historico.clone(),
+            fps: if self.ativo { self.medicao.agora() } else { None },
+            fps_status: if self.ativo { self.medicao.status() } else { String::new() },
+            sessao_tipo: self.gravador.as_ref().map(|g| g.tipo()),
+            pasta_logs: self.log.caminho().and_then(|p| p.parent()).map(|p| p.display().to_string()).unwrap_or_default(),
         }
     }
 }
@@ -303,6 +392,54 @@ fn sair_do_modo_jogo(st: State<Compartilhado>) -> EstadoUi {
     n.ignorar_pid = n.jogo.as_ref().map(|j| j.pid);
     n.sair("pelo botão");
     n.estado()
+}
+
+#[tauri::command]
+fn medir_referencia(st: State<Compartilhado>) -> EstadoUi {
+    let mut n = trava(&st);
+    n.ignorar_pid = None;
+    n.iniciar_sessao(Tipo::Referencia, false);
+    n.estado()
+}
+
+#[tauri::command]
+fn listar_sessoes(st: State<Compartilhado>) -> Vec<ResumoSessao> {
+    sessao::listar(&trava(&st).sessoes_dir)
+}
+
+#[tauri::command]
+fn ver_sessao(st: State<Compartilhado>, id: String) -> Result<Sessao, String> {
+    sessao::carregar(&trava(&st).sessoes_dir, &id).ok_or_else(|| "sessão não encontrada".into())
+}
+
+#[tauri::command]
+fn comparar_sessoes(st: State<Compartilhado>, referencia: String, otimizada: String) -> Result<Comparacao, String> {
+    let n = trava(&st);
+    let a = sessao::carregar(&n.sessoes_dir, &referencia).ok_or("sessão de referência não encontrada")?;
+    let b = sessao::carregar(&n.sessoes_dir, &otimizada).ok_or("sessão otimizada não encontrada")?;
+    let c = sessao::comparar(&a, &b);
+    n.log.info(&format!("Comparação {} × {}: {}", a.id, b.id, c.veredito));
+    Ok(c)
+}
+
+#[tauri::command]
+fn apagar_sessao(st: State<Compartilhado>, id: String) -> Result<Vec<ResumoSessao>, String> {
+    let n = trava(&st);
+    sessao::apagar(&n.sessoes_dir, &id)?;
+    Ok(sessao::listar(&n.sessoes_dir))
+}
+
+#[tauri::command]
+fn ler_log(st: State<Compartilhado>) -> Vec<String> {
+    trava(&st).log.ultimas(200)
+}
+
+#[tauri::command]
+fn abrir_pasta_logs(st: State<Compartilhado>) -> Result<(), String> {
+    let n = trava(&st);
+    let pasta = n.log.caminho().and_then(|p| p.parent()).ok_or("pasta de logs indisponível")?.to_path_buf();
+    let programa = if cfg!(windows) { "explorer.exe" } else { "xdg-open" };
+    std::process::Command::new(programa).arg(&pasta).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -432,7 +569,14 @@ fn main() {
             analisar_jogo,
             aplicar_streaming,
             desfazer_ajustes_jogo,
-            escolher_exe
+            escolher_exe,
+            medir_referencia,
+            listar_sessoes,
+            ver_sessao,
+            comparar_sessoes,
+            apagar_sessao,
+            ler_log,
+            abrir_pasta_logs
         ])
         .setup(|app| {
             let dir = app.path().app_config_dir().unwrap_or_else(|_| std::env::temp_dir().join("OtimizaLegal"));
