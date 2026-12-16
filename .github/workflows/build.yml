@@ -18,6 +18,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Medidor de FPS: PresentMon, da Intel (código aberto, licença MIT), direto da página oficial.
+      - name: Baixar PresentMon
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force src-tauri/binaries | Out-Null
+          gh release download v2.6.0 --repo GameTechDev/PresentMon --pattern "PresentMon-2.6.0-x64.exe" --dir src-tauri/binaries
+          Move-Item src-tauri/binaries/PresentMon-2.6.0-x64.exe src-tauri/binaries/presentmon-x86_64-pc-windows-msvc.exe -Force
+          Get-FileHash src-tauri/binaries/presentmon-x86_64-pc-windows-msvc.exe
+
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -27,7 +38,7 @@ jobs:
       - name: Testes do núcleo
         run: cargo test -p otimiza-core
 
-      - name: Clippy (sem avisos)
+      - name: Clippy (avisos de estilo, não bloqueia)
         run: cargo clippy --workspace --all-targets
 
       - name: Instalar Tauri CLI
